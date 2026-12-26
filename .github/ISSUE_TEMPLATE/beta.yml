@@ -14,6 +14,9 @@ body:
         - Install or launch
         - Ship detection or Open Landscape
         - Saving a domain
+        - Domain setup or Namecheap Dynamic DNS
+        - Automatic router forwarding
+        - DNS or phone test
         - Direct connection
         - WireGuard gateway
         - HTTPS or login

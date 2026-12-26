@@ -21,30 +21,40 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 )
 
-type network struct{ Mode, IP, Endpoint, Key string }
+type network struct{ Mode, IP, Endpoint, Key, Mapping, Router string }
 type config struct {
+	Zone    string
+	DDNS    bool
 	Domains map[string]string
 	Network network
 }
 type command struct {
-	Action, Name, Domain string
-	Network              network
-	Consent              bool
+	Action, Name, Domain, Secret string
+	Network                      network
+	Consent                      bool
 }
 type app struct {
-	dir, registry string
-	key           *ecdh.PrivateKey
-	config        config
-	ships         []ship
-	mu            sync.RWMutex
-	ports         map[string]int
-	enabled       map[string]string
-	stop          map[string]chan struct{}
-	expiry        map[string]int64
-	tunnel        *device.Device
-	server        *http.Server
-	failure       chan *http.Server
-	transport     *http.Transport
+	mapping                 *lease
+	routerStatus, dnsStatus string
+	checks                  diagnostics
+	probe                   reachability
+	cancelDNS               context.CancelFunc
+	nextDNS                 time.Time
+	dnsID                   int
+	dnsDone                 chan dnsOutcome
+	dir, registry           string
+	key                     *ecdh.PrivateKey
+	config                  config
+	ships                   []ship
+	mu                      sync.RWMutex
+	ports                   map[string]int
+	enabled                 map[string]string
+	stop                    map[string]chan struct{}
+	expiry                  map[string]int64
+	tunnel                  *device.Device
+	server                  *http.Server
+	failure                 chan *http.Server
+	transport               *http.Transport
 }
 type targetID struct{}
 
@@ -57,6 +67,7 @@ func newApp(dir, registry string) (*app, error) {
 		return nil, e
 	}
 	a := &app{dir: dir, key: key, registry: registry, enabled: map[string]string{}, stop: map[string]chan struct{}{}, expiry: map[string]int64{}, failure: make(chan *http.Server, 1)}
+	a.dnsDone = make(chan dnsOutcome, 1)
 	a.transport = &http.Transport{DialContext: a.dial, MaxConnsPerHost: 24, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second}
 	b, e := os.ReadFile(filepath.Join(dir, "config.json"))
 	if e != nil && !os.IsNotExist(e) {
@@ -125,6 +136,18 @@ func (a *app) save(c config) error {
 	return nil
 }
 func (a *app) apply(c command) error {
+	switch c.Action {
+	case "zone", "connectDNS", "disconnectDNS":
+		return a.configureDNS(c)
+	case "diagnose":
+		a.diagnose(c.Name)
+		return nil
+	case "probe":
+		a.beginProbe(c.Name)
+		return nil
+	case "probeStatus", "cancelDNS":
+		return nil
+	}
 	if c.Action == "pause" {
 		a.disable("")
 		return nil
@@ -136,17 +159,33 @@ func (a *app) apply(c command) error {
 		n := c.Network
 		switch n.Mode {
 		case "direct":
+			n.Router = ""
+			if n.Mapping != "" || a.config.DDNS {
+				if n.Mapping != "" && (!c.Consent || !slices.Contains([]string{"upnp", "pcp", "pmp"}, n.Mapping)) {
+					return errors.New("Confirm automatic forwarding on this router.")
+				}
+				g := defaultGateway()
+				if g.IP == "" || !g.accepts(n.IP) {
+					return errNetwork
+				}
+				n.Router = g.IP
+			}
 			if !slices.Contains(addresses(), n.IP) {
 				return errors.New("Select a home network address.")
 			}
 		case "gateway":
+			n.Mapping, n.Router = "", ""
 			if _, e := peer(n); e != nil {
 				return e
 			}
 		default:
 			return errors.New("Invalid connection mode.")
 		}
-		return a.save(config{a.config.Domains, n})
+		next := a.config
+		next.Network = n
+		a.checks = diagnostics{}
+		a.routerStatus = ""
+		return a.save(next)
 	}
 	old := a.config.Domains[c.Name]
 	if c.Action == "stop" && old != "" {
@@ -197,7 +236,11 @@ func (a *app) apply(c command) error {
 			}
 			return errors.New("Refresh ships to check the local web port.")
 		}
-		return a.publish(h, c.Name)
+		if err := a.publish(h, c.Name); err != nil {
+			return err
+		}
+		a.manageDNS()
+		return nil
 	}
 	return errors.New("Review your settings and confirm before enabling access.")
 }
@@ -215,9 +258,17 @@ func (a *app) respond(c command, err error) {
 	if err != nil {
 		msg = err.Error()
 	}
+	gateway := defaultGateway().IP
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	json.NewEncoder(os.Stdout).Encode(map[string]any{"Ships": a.ships, "Config": a.config, "IPs": addresses(), "Enabled": a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel), "PublicKey": base64.StdEncoding.EncodeToString(a.key.PublicKey().Bytes()), "Error": msg, "Action": c.Action})
+	json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"Gateway": gateway, "Checks": a.checks, "Probe": a.probe,
+		"RouterStatus": a.routerStatus, "DNSStatus": a.dnsStatus,
+		"Ships": a.ships, "Config": a.config, "IPs": addresses(),
+		"Enabled": a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel),
+		"PublicKey": base64.StdEncoding.EncodeToString(a.key.PublicKey().Bytes()),
+		"Error":     msg, "Action": c.Action,
+	})
 }
 
 func main() {
@@ -251,10 +302,26 @@ func main() {
 			if !ok {
 				return
 			}
-			a.respond(c, a.apply(c))
+			err := a.apply(c)
+			c.Secret = ""
+			a.respond(c, err)
+		case outcome := <-a.dnsDone:
+			if outcome.id == a.dnsID && a.cancelDNS != nil {
+				a.cancelDNS()
+				a.cancelDNS = nil
+				a.dnsStatus = outcome.status
+				a.nextDNS = time.Now().Add(5 * time.Minute)
+			}
 		case <-tick.C:
 			if len(a.enabled) > 0 {
 				a.refresh()
+				if l := a.mapping; l != nil && !time.Now().Before(l.renewAt) {
+					if e := l.change(leaseSeconds); e != nil {
+						a.disable("")
+						a.routerStatus = "Routes paused. Check the router’s TCP 443 rule. " + e.Error()
+					}
+				}
+				a.manageDNS()
 			}
 		case srv := <-a.failure:
 			if srv == a.server {

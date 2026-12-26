@@ -5,7 +5,7 @@ export GOCACHE="${GOCACHE:-$PWD/build/go-cache}"
 export CLANG_MODULE_CACHE_PATH="$PWD/build/swift-cache"
 out=build/Crusal.app/Contents
 mkdir -p "$out/MacOS" "$out/Resources/ui"
-GOARCH=arm64 go build -buildvcs=false -trimpath -o "$out/MacOS/crusal-agent" .
+MACOSX_DEPLOYMENT_TARGET=13.0 GOARCH=arm64 go build -buildvcs=false -trimpath -o "$out/MacOS/crusal-agent" .
 swiftc -target arm64-apple-macosx13.0 -parse-as-library -O cmd/Crusal.swift -o "$out/MacOS/Crusal"
 swift cmd/icon.swift
 cp cmd/Info.plist "$out/"

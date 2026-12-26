@@ -82,6 +82,9 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Ship unavailable", 503)
 		return
 	}
+	if a.serveProbe(w, r, host) {
+		return
+	}
 	dst := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(port)}
 	proxy := httputil.ReverseProxy{
 		Transport: a.transport, FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0),
@@ -130,6 +133,11 @@ func (a *app) publish(domain, id string) error {
 		if e != nil {
 			return e
 		}
+		// Reserve 8443 before asking the router to expose it.
+		if err := a.acquire(a.config.Network); err != nil {
+			ln.Close()
+			return err
+		}
 		srv := &http.Server{Handler: a, TLSConfig: a.tlsConfig(), ReadHeaderTimeout: 12 * time.Second,
 			IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 		a.server = srv
@@ -157,6 +165,9 @@ func (a *app) disable(host string) {
 	a.mu.Lock()
 	for h, done := range a.stop {
 		if host == "" || host == h {
+			if a.probe.Host == h {
+				a.probe = reachability{}
+			}
 			close(done)
 			delete(a.enabled, h)
 			delete(a.stop, h)
@@ -172,5 +183,9 @@ func (a *app) disable(host string) {
 			a.tunnel = nil
 		}
 		a.transport.CloseIdleConnections()
+	}
+	a.manageDNS()
+	if empty {
+		a.release()
 	}
 }

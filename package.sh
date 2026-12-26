@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-version=0.2.0-beta.1
+version=0.3.0-beta.1
 name="Crusal-$version-arm64.zip"
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "Commit or set aside source changes before packaging." >&2

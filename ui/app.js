@@ -224,12 +224,17 @@ function renderDetail() {
     : step(
         "globe",
         "Point your domain home",
-        "Set its DNS A record to your router’s public IPv4 address."
+        state.Config.Zone && h.endsWith(".ships." + state.Config.Zone)
+          ? "Check the home record and wildcard in Domain setup."
+          : "Set its DNS A record to your router’s public IPv4 address."
       ) +
       step(
         "router",
-        "Forward TCP port 443",
-        n.IP
+        n.Mapping ? "Automatic forwarding" : "Forward TCP port 443",
+        n.Mapping
+          ? state.RouterStatus ||
+              "Crusal will request TCP 443 → 8443 when you enable access."
+          : n.IP
           ? "Send it to " + dest + ". Reserve this address in your router."
           : "Choose this Mac’s address in Connection and forward to port 8443. Keep ship ports private."
       );
@@ -357,7 +362,14 @@ window.receive = (data) => {
     toast(data.Error);
     return;
   }
-  if (modal.open && data.Action !== "status") modal.close();
+  const activePanel = modal.open ? modal.dataset.panel : "";
+  if (
+    modal.open &&
+    data.Action !== "status" &&
+    data.Action !== "probeStatus" &&
+    (data.Action !== "diagnose" || activePanel === "checks")
+  )
+    modal.close();
   if (data.Action === "save") {
     panel = true;
     advanced = false;
@@ -373,8 +385,11 @@ window.receive = (data) => {
   for (const name of Object.keys(data.Config.Domains)) {
     if (!ships.some((s) => s.Name === name))
       ships.push({
-        Name: name, Title: "~" + name, Port: 0,
-        Issue: "This ship is missing from Orraah. Check that it’s listed on this Mac and refresh.",
+        Name: name,
+        Title: "~" + name,
+        Port: 0,
+        Issue:
+          "This ship is missing from Orraah. Check that it’s listed on this Mac and refresh.",
       });
   }
   if (first && ships.length) {
@@ -383,6 +398,16 @@ window.receive = (data) => {
   }
   if (data.Action !== "status" || prev !== JSON.stringify(data) || !selected)
     render();
+  if (
+    activePanel === "dns" &&
+    ["zone", "connectDNS", "disconnectDNS", "cancelDNS"].includes(data.Action)
+  )
+    domainSetup();
+  if (
+    activePanel === "checks" &&
+    ["diagnose", "probe", "probeStatus"].includes(data.Action)
+  )
+    checks();
   const notices = {
     save: "Domain saved with access paused",
     remove: "Domain removed",
@@ -394,6 +419,7 @@ window.receive = (data) => {
   if (!data.Error && notices[data.Action]) toast(notices[data.Action]);
 };
 function show(title, body, actions = "") {
+  modal.dataset.panel = "";
   modal.innerHTML = `<div class="row"><h2 id="modalTitle" class="grow">${title}</h2>${button(
     "cancel",
     "",
@@ -433,7 +459,7 @@ function edit(choose) {
  <input id="host" class="field" spellcheck="false" placeholder="ship.example.com" autocomplete="off" value="${esc(
    state.Config.Domains[s.Name]
  )}">
- <p class="hint">Use a subdomain you control. Each ship gets one hostname. Saving changes pauses that route and leaves DNS untouched.</p>`,
+ <p class="hint">Use a subdomain you control. Set a shared domain under Domain setup to get suggestions. Saving changes pauses that route and leaves DNS untouched.</p>`,
     `<span class="grow" id="remove"></span>${cancel()}${button(
       "save",
       "Save domain",
@@ -445,7 +471,10 @@ function edit(choose) {
     $("#remove").innerHTML = state.Config.Domains[id]
       ? button("remove", "Remove", "danger")
       : "";
-    $("#host").value = state.Config.Domains[id] || "";
+    const suggestion = state.Config.Zone
+      ? id + ".ships." + state.Config.Zone
+      : "";
+    $("#host").value = state.Config.Domains[id] || suggestion;
   };
   update();
   $("#which").onchange = update;
@@ -480,6 +509,10 @@ function network(mode = connection().Mode) {
   const ips = state.IPs || [];
   const fields = direct
     ? `<p>Use your home router’s public IPv4 address. Visitors connect straight to this Mac. No VPN or rented server is required.</p>
+ <div class="panel router-ip">${kv(
+   "Detected router",
+   state.Gateway || "No private IPv4 gateway"
+ )}</div>
  <label for="ip" class="label">This Mac’s address</label><select id="ip">${
    ips.length > 1 ? '<option value="">Choose an address</option>' : ""
  }${ips
@@ -489,9 +522,19 @@ function network(mode = connection().Mode) {
         .join("")}</select>
  <p class="hint">${
    ips.length
-     ? "Reserve the address on your router. Forward external TCP 443 to port 8443 here. Never forward the ship ports."
+     ? "Reserve the address on your router. Never forward the ship ports."
      : "Connect this Mac to a private IPv4 network first."
- }</p>`
+ }</p>
+ <label class="label" for="mapping">Port forwarding</label>
+ <select id="mapping">${Object.entries(mappingNames)
+   .map(
+     ([id, text]) =>
+       `<option value="${id}" ${
+         (n.Mapping || "") === id ? "selected" : ""
+       }>${text}</option>`
+   )
+   .join("")}</select>
+ <div id="mapHelp"></div>`
     : `<p>Use your own public server. This Mac initiates the WireGuard connection. Your home router needs no inbound rule.</p>
  <label class="label" for="endpoint">Server IPv4 and UDP port</label>
  <input id="endpoint" class="field" value="${esc(
@@ -527,6 +570,171 @@ function network(mode = connection().Mode) {
             "primary"
           )
   );
+  if (direct) {
+    $("#mapping").onchange = mappingHelp;
+    mappingHelp();
+  }
+}
+const mappingNames = {
+  "": "Manual · keep existing rule",
+  upnp: "Automatic · UPnP",
+  pcp: "Automatic · PCP",
+  pmp: "Automatic · NAT-PMP",
+};
+function mappingHelp() {
+  const mode = $("#mapping").value;
+  $("#mapHelp").innerHTML = mode
+    ? `
+    <p class="hint">Use only on a trusted router with ${
+      mappingNames[mode].split(" · ")[1]
+    } already enabled. Keep Manual if TCP 443 already forwards to this Mac. ${
+        mode === "pmp"
+          ? "NAT-PMP can replace or remove an existing lease for this Mac’s port 8443. Only use it if that port is dedicated to Crusal."
+          : ""
+      }</p>
+    <label class="check"><input id="mapConsent" type="checkbox">Allow Crusal to request and renew TCP 443 → 8443 while routes are active and request removal after the last route stops.</label>`
+    : '<p class="hint">On your router, forward TCP 443 to port 8443 on this Mac. One rule covers all ships.</p>';
+}
+function domainSetup() {
+  const zone = state.Config.Zone || "",
+    connected = state.Config.DDNS;
+  const locked = !!Object.keys(state.Enabled).length;
+  const setup = zone
+    ? `
+    ${heading("One-time DNS records")}
+    <div class="panel">
+      ${kv(
+        gateway() ? "A · home" : "A + Dynamic DNS · home",
+        gateway() ? "Gateway IPv4" : "Your public IPv4"
+      )}
+      ${kv("CNAME · *.ships", "home." + zone)}
+    </div>
+    <p class="hint">Create these records at your DNS provider. Use a regular A record for a fixed address. Keep existing website and email records. Check that “home” and “*.ships” are free first.</p>
+    ${heading("Namecheap Dynamic DNS")}
+    ${
+      gateway()
+        ? '<p class="hint">Dynamic updates are idle in WireGuard mode.</p>'
+        : connected
+        ? `<div class="panel">${kv("Keychain", "Password saved")}${kv(
+            "Status",
+            state.DNSStatus || "Waiting for a matching ship"
+          )}</div>`
+        : '<p class="hint">Optional for a changing home IP. Enable Dynamic DNS in Namecheap → Advanced DNS. Connect with the domain’s Dynamic DNS password.</p>'
+    }
+    ${
+      connected || !gateway()
+        ? '<p class="hint">While a matching Direct route is active, Crusal checks ipify every five minutes and updates only home.' +
+          esc(zone) +
+          " through Namecheap. Disconnecting removes the password from Keychain and leaves DNS records in place.</p>"
+        : ""
+    }
+    ${
+      locked
+        ? ""
+        : connected
+        ? button("disconnectDNS", "Disconnect Namecheap", "link")
+        : gateway()
+        ? ""
+        : button("connectDNS", "Connect Namecheap", "link", "shield")
+    }
+  `
+    : "";
+  show(
+    "Domain setup",
+    `
+    <p class="hint">Set a domain once. Add domain will suggest a hostname for each new ship. Existing assignments stay unchanged.</p>
+    <label class="label" for="zone">Your domain</label>
+    <input class="field" id="zone" value="${esc(zone)}" ${
+      connected || locked ? "disabled" : ""
+    } placeholder="example.org" spellcheck="false">
+    <p class="hint" id="suggest"></p>
+    ${
+      locked
+        ? '<p class="hint">Pause all routes in Settings before changing these settings.</p>'
+        : ""
+    }
+    <div id="savedZone">${setup}</div>`,
+    button("cancel", "Done") +
+      (connected || locked
+        ? ""
+        : button("saveZone", "Save domain setup", "primary"))
+  );
+  modal.dataset.panel = "dns";
+  const input = $("#zone");
+  input.oninput = () => {
+    const value = input.value.trim().toLowerCase();
+    $("#suggest").textContent =
+      "Example · " +
+      (selected || "ship") +
+      ".ships." +
+      (value || "example.org");
+    $("#savedZone").hidden = value !== zone;
+  };
+  input.oninput();
+}
+let probeTimer;
+function checks() {
+  const h = domain(),
+    p = state.Probe || {},
+    d = state.Checks || {};
+  const active = !!state.Enabled[h];
+  const testing = active && p.Host === h && p.Expires * 1000 > Date.now();
+  const shown = d.Host === h && h;
+  const rows =
+    (gateway()
+      ? kv("Gateway", connection().Endpoint)
+      : kv("Router", state.Gateway || "No private default router") +
+        kv(
+          "Forwarding",
+          state.RouterStatus || mappingNames[connection().Mapping || ""]
+        ) +
+        kv("Public IPv4", d.PublicIP || d.Problem || "Unchecked")) +
+    (state.Config.DDNS ? kv("Namecheap", state.DNSStatus || "Idle") : "") +
+    (state.Config.Zone
+      ? kv("home." + state.Config.Zone, d.Home || "Unchecked") +
+        kv("*.ships." + state.Config.Zone, d.Wildcard || "Unchecked")
+      : "") +
+    (h ? kv(h, shown ? d.Resolution : "Unchecked") : "");
+  const phone =
+    testing && p.Received
+      ? '<p class="probe-ok">HTTPS request received. Confirm you used cellular data.</p>'
+      : testing
+      ? `<p class="hint">Turn off Wi-Fi on your phone. Scan this code over cellular within three minutes. No login needed.</p>
+      ${
+        state.QR
+          ? `<img class="qr" src="${esc(state.QR)}" alt="One-time HTTPS test">`
+          : ""
+      }
+      ${button("copyProbe", "Copy one-time test link", "link", "copy")}`
+      : active
+      ? button("probe", "Create phone test", "secondary", "shield")
+      : '<p class="hint">Enable a ship’s route to test it from a phone on cellular data. DNS alone cannot confirm inbound access.</p>';
+  show(
+    "Test connection",
+    `
+    <p class="hint">${
+      gateway()
+        ? "Compare DNS with the saved gateway."
+        : "Compare DNS with your public IPv4 using ipify."
+    } This uses your Mac’s DNS resolver and makes no settings changes.</p>
+    ${heading("Connection")}
+    <div class="panel checks">${rows}</div>
+    ${heading("External HTTPS")}${phone}`,
+    button("cancel", "Done") +
+      button("diagnose", "Run checks", "primary", "refresh")
+  );
+  modal.dataset.panel = "checks";
+  clearTimeout(probeTimer);
+  if (testing && !p.Received)
+    probeTimer = setTimeout(() => {
+      if (
+        modal.open &&
+        modal.dataset.panel === "checks" &&
+        state.Probe?.URL === p.URL &&
+        !busy
+      )
+        send("probeStatus");
+    }, 3000);
 }
 function guide() {
   show(
@@ -539,7 +747,7 @@ function guide() {
  ${step(
    "globe",
    "DNS points home",
-   "Create an A record for each ship with your public IPv4. If it changes, configure dynamic DNS."
+   "Configure a wildcard in Domain setup or create an A record per ship. Namecheap can keep the shared home address current."
  )}
  ${step(
    "router",
@@ -560,7 +768,7 @@ function guide() {
    "When your ISP blocks inbound traffic",
    "Point DNS to a public server you control. It passes HTTPS through a WireGuard tunnel to this Mac. Visitors do not need a VPN."
  )}</div>
- <p class="hint">If the router’s WAN address is private or shared by your ISP, Direct may be unavailable. Neither setting changes your router or DNS.</p>`,
+ <p class="hint">If the router’s WAN address is private or shared by your ISP, Direct may be unavailable. Manual keeps your router rule intact. Automatic forwarding and Namecheap updates are optional.</p>`,
     button("cancel", "Done") +
       button("connection", "Connection settings", "primary")
   );
@@ -578,6 +786,22 @@ function confirmAccess() {
       "Domain",
       domain()
     )}${kv(label(), gateway() ? n.Endpoint : n.IP + ":8443")}</div>
+ ${
+   !gateway() && n.Mapping
+     ? `<p class="hint">${
+         mappingNames[n.Mapping]
+       } will request TCP 443 on ${esc(n.Router)} for all enabled ships.</p>`
+     : ""
+ }
+ ${
+   !gateway() &&
+   state.Config.DDNS &&
+   domain().endsWith(".ships." + state.Config.Zone)
+     ? `<p class="hint">Namecheap will keep home.${esc(
+         state.Config.Zone
+       )} pointing at your public IPv4.</p>`
+     : ""
+ }
  <p class="hint">The first HTTPS connection requests a public certificate, which can disclose the hostname in public logs. Quitting pauses access.</p>
  <label class="check"><input type="checkbox" id="consent">I control this domain and agree to the Let’s Encrypt subscriber agreement.</label>
  ${button("terms", "Read the agreement", "link", "open")}`,
@@ -593,8 +817,12 @@ function testSummary() {
     "Crusal " + $("#version").textContent,
     "macOS " + (state.OSVersion || "unknown") + " (Apple Silicon)",
     "Connection: " + label(),
-    "Orraah registry: " + (state.Action === "status" && state.Error ? "check failed" : "loaded"),
-    "Verified ships: " + ships.filter((s) => s.Port).length + " of " + ships.length,
+    "Orraah registry: " +
+      (state.Action === "status" && state.Error ? "check failed" : "loaded"),
+    "Verified ships: " +
+      ships.filter((s) => s.Port).length +
+      " of " +
+      ships.length,
     "Saved domains: " + Object.keys(state.Config.Domains).length,
     "Enabled routes: " + Object.keys(state.Enabled).length,
   ].join("\n");
@@ -640,7 +868,12 @@ document.addEventListener("click", (e) => {
  ${heading("Beta feedback")}
  <p class="hint">Review the summary before posting a public issue. It omits ship names, domains, addresses and keys.</p>
  <pre id="summary">${esc(testSummary())}</pre>
- <div class="row feedback">${button("summary", "Copy test summary", "secondary", "copy")}${button("feedback", "Report on GitHub", "link", "open")}</div>`,
+ <div class="row feedback">${button(
+   "summary",
+   "Copy test summary",
+   "secondary",
+   "copy"
+ )}${button("feedback", "Report on GitHub", "link", "open")}</div>`,
         (Object.keys(state.Enabled).length
           ? button("pause", "Pause all", "danger")
           : "") + button("cancel", "Done", "primary")
@@ -695,6 +928,31 @@ document.addEventListener("click", (e) => {
     case "forget":
       send("remove", { Name: modal.dataset.remove });
       break;
+    case "dns":
+      domainSetup();
+      break;
+    case "saveZone":
+      send("zone", { Domain: $("#zone").value });
+      break;
+    case "connectDNS":
+    case "disconnectDNS":
+      send(act, { Consent: true, Domain: state.Config.Zone });
+      break;
+    case "checks":
+      checks();
+      break;
+    case "diagnose":
+    case "probe":
+      if (!busy) {
+        el.disabled = true;
+        el.textContent = "Checking…";
+        send(act, { Name: selected });
+      }
+      break;
+    case "copyProbe":
+      native("copy", state.Probe.URL);
+      el.textContent = "Copied";
+      break;
     case "connection":
       network();
       break;
@@ -703,8 +961,20 @@ document.addEventListener("click", (e) => {
       network(act);
       break;
     case "saveDirect":
+      if ($("#mapping").value && !$("#mapConsent").checked) {
+        $("#dialogError").textContent =
+          "Confirm port forwarding or select Manual.";
+        $("#dialogError").hidden = false;
+        break;
+      }
       send("network", {
-        Network: { ...connection(), Mode: "direct", IP: $("#ip").value },
+        Network: {
+          ...connection(),
+          Mode: "direct",
+          IP: $("#ip").value,
+          Mapping: $("#mapping").value,
+        },
+        Consent: $("#mapConsent")?.checked || false,
       });
       break;
     case "saveGateway":

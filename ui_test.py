@@ -15,11 +15,11 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
                               env={**os.environ, 'HOME':home}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def bridge(msg):
-        assert msg['Action'] in ['status','save','remove','network']
+        assert msg['Action'] in ['status','save','remove','network','zone']
         print(msg['Action'])
         print(json.dumps(msg), file=helper.stdin, flush=True)
         data = json.loads(helper.stdout.readline())
-        data.update(OSVersion='13.6.0', IPs=['192.168.1.50'], PublicKey='test-key')
+        data.update(Gateway='192.168.1.1', OSVersion='13.6.0', IPs=['192.168.1.50'], PublicKey='test-key')
         return data
 
     browser = api.chromium.launch()
@@ -33,6 +33,17 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
     page.locator('.ship').first.wait_for()
     def click(action):
         page.locator(f'[data-action="{action}"]:visible').first.click()
+    click('dns')
+    page.fill('#zone','EXAMPLE.org')
+    click('saveZone')
+    page.locator('[data-action=connectDNS]').wait_for()
+    assert 'home.example.org' in page.locator('#savedZone').inner_text()
+    page.screenshot(path=str(root/'build/domain-setup.png'))
+    page.keyboard.press('Escape')
+    click('checks')
+    assert '192.168.1.1' in page.locator('#modal').inner_text()
+    assert page.locator('[data-action=probe]').count() == 0
+    page.keyboard.press('Escape')
     click('tiles')
     assert page.locator('.tiles .ship').count() == 3
     click('table')
@@ -40,6 +51,7 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
     click('advanced')
     click('overview')
     click('edit')
+    assert page.input_value('#host') == 'marzod.ships.example.org'
     page.fill('#host','bad/path')
     click('save')
     page.locator('#dialogError').wait_for()
@@ -63,6 +75,11 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
     page.keyboard.press('Escape')
     click('connection')
     page.screenshot(path=str(root/'build/connection.png'))
+    assert page.input_value('#mapping') == ''
+    page.select_option('#mapping','upnp')
+    click('saveDirect')
+    page.locator('#dialogError').wait_for()
+    assert 'Confirm' in page.locator('#dialogError').inner_text()
     click('gateway')
     assert page.locator('#endpoint').is_visible()
     click('saveGateway')

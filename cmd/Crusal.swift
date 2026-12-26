@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import CoreImage
 
 @main
 final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
@@ -111,6 +112,15 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
       }
       let os = ProcessInfo.processInfo.operatingSystemVersion
       value["OSVersion"] = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+      if let probe = value["Probe"] as? [String: Any], let url = probe["URL"] as? String,
+        !url.isEmpty, let qr = CIFilter(name: "CIQRCodeGenerator") {
+        qr.setValue(Data(url.utf8), forKey: "inputMessage")
+        if let image = qr.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6)),
+          let bytes = CIContext().pngRepresentation(of: image, format: .RGBA8,
+            colorSpace: CGColorSpaceCreateDeviceRGB()) {
+          value["QR"] = "data:image/png;base64," + bytes.base64EncodedString()
+        }
+      }
       allowed = Set(
         (value["Ships"] as? [[String: Any]] ?? []).compactMap { $0["Port"] as? Int }.filter {
           $0 > 0
@@ -137,11 +147,30 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.path == entry.path,
       let msg = message.body as? [String: Any]
     else { return }
-    if message.name == "crusal", process.isRunning,
-      var line = try? JSONSerialization.data(withJSONObject: msg)
-    {
-      line.append(10)
-      try? input.fileHandleForWriting.write(contentsOf: line)
+    if message.name == "crusal", process.isRunning {
+      var request = msg
+      request.removeValue(forKey: "Secret")
+      if msg["Action"] as? String == "connectDNS", let zone = msg["Domain"] as? String {
+        let alert = NSAlert()
+        alert.messageText = "Connect Namecheap for " + zone
+        alert.informativeText = "Enter the domain’s Dynamic DNS password from Advanced DNS. Never enter your Namecheap account password. Crusal saves it in Keychain and updates home." + zone + " while a matching Direct route is enabled."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
+        field.placeholderString = "Dynamic DNS password"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Connect")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn {
+          request["Secret"] = field.stringValue
+          field.stringValue = ""
+        } else {
+          request = ["Action": "cancelDNS"]
+        }
+      }
+      if var line = try? JSONSerialization.data(withJSONObject: request) {
+        line.append(10)
+        try? input.fileHandleForWriting.write(contentsOf: line)
+      }
       return
     }
     guard let act = msg["action"] as? String, let arg = msg["value"] as? String else { return }

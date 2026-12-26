@@ -774,3 +774,27 @@ select {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+.router-ip {
+  margin-top: 12px;
+}
+.checks .keyval b {
+  max-width: 48%;
+  overflow-wrap: anywhere;
+}
+.qr {
+  display: block;
+  margin: 12px auto;
+  background: white;
+  padding: 14px;
+  width: 194px;
+  image-rendering: pixelated;
+}
+.probe-ok {
+  background: #e4f6eb;
+  color: #17613d;
+  padding: 12px;
+  border-radius: 10px;
+}
+#savedZone > button {
+  margin-top: 10px;
+}

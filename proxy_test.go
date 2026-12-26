@@ -249,6 +249,21 @@ func TestOrraah(t *testing.T) {
 		a.mu.Lock()
 		addRoute(a, "example.com", s.Name, s.Port)
 		a.mu.Unlock()
+		if hits == 0 {
+			a.config.Domains[s.Name] = "example.com"
+			a.beginProbe(s.Name)
+			url := a.probe.URL
+			for _, want := range []int{200, 404} {
+				check, err := client.Get(url)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check.Body.Close()
+				if check.StatusCode != want {
+					t.Fatalf("phone test returned %d", check.StatusCode)
+				}
+			}
+		}
 		resp, err := client.Get("https://example.com/~/login")
 		if err != nil {
 			t.Fatal(err)
