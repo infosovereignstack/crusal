@@ -1,0 +1,265 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.zx2c4.com/wireguard/device"
+)
+
+type network struct{ Mode, IP, Endpoint, Key string }
+type config struct {
+	Domains map[string]string
+	Network network
+}
+type command struct {
+	Action, Name, Domain string
+	Network              network
+	Consent              bool
+}
+type app struct {
+	dir, registry string
+	key           *ecdh.PrivateKey
+	config        config
+	ships         []ship
+	mu            sync.RWMutex
+	ports         map[string]int
+	enabled       map[string]string
+	stop          map[string]chan struct{}
+	expiry        map[string]int64
+	tunnel        *device.Device
+	server        *http.Server
+	failure       chan *http.Server
+	transport     *http.Transport
+}
+type targetID struct{}
+
+func newApp(dir, registry string) (*app, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	key, e := loadKey(dir)
+	if e != nil {
+		return nil, e
+	}
+	a := &app{dir: dir, key: key, registry: registry, enabled: map[string]string{}, stop: map[string]chan struct{}{}, expiry: map[string]int64{}, failure: make(chan *http.Server, 1)}
+	a.transport = &http.Transport{DialContext: a.dial, MaxConnsPerHost: 24, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second}
+	b, e := os.ReadFile(filepath.Join(dir, "config.json"))
+	if e != nil && !os.IsNotExist(e) {
+		return nil, e
+	}
+	if e == nil && json.Unmarshal(b, &a.config) != nil {
+		return nil, errors.New("Invalid saved settings")
+	}
+	if a.config.Domains == nil {
+		a.config.Domains = make(map[string]string)
+	}
+	if a.config.Network.Mode == "" {
+		a.config.Network.Mode = "direct"
+	}
+	return a, nil
+}
+
+// Verify the listener again after connecting, before sending headers, cookies or body.
+func (a *app) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	id, _ := ctx.Value(targetID{}).(string)
+	d := net.Dialer{Timeout: 3 * time.Second}
+	c, e := d.DialContext(ctx, network, addr)
+	if e != nil {
+		return nil, e
+	}
+	records, _ := discover(a.registry)
+	for _, s := range records {
+		if id != "" && s.Name == id && s.Port > 0 && addr == "127.0.0.1:"+strconv.Itoa(s.Port) {
+			return c, nil
+		}
+	}
+	c.Close()
+	return nil, errors.New("Listener no longer belongs to ship")
+}
+
+func (a *app) refresh() error {
+	ships, e := discover(a.registry)
+	ports := map[string]int{}
+	for _, s := range ships {
+		ports[s.Name] = s.Port
+	}
+	for h, id := range a.enabled {
+		if ports[id] == 0 || a.ports[id] != ports[id] {
+			a.disable(h)
+		}
+	}
+	a.mu.Lock()
+	a.ports = ports
+	a.mu.Unlock()
+	a.ships = ships
+	return e
+}
+func (a *app) save(c config) error {
+	path := filepath.Join(a.dir, "config.json")
+	buf, e := json.MarshalIndent(c, "", "  ")
+	if e != nil {
+		return e
+	}
+	if e = os.WriteFile(path+".tmp", buf, 0600); e != nil {
+		return e
+	}
+	if e = os.Rename(path+".tmp", path); e != nil {
+		return e
+	}
+	a.config = c
+	return nil
+}
+func (a *app) apply(c command) error {
+	if c.Action == "pause" {
+		a.disable("")
+		return nil
+	}
+	if c.Action == "network" {
+		if len(a.enabled) > 0 {
+			return errors.New("Pause all routes before changing connection settings.")
+		}
+		n := c.Network
+		switch n.Mode {
+		case "direct":
+			if !slices.Contains(addresses(), n.IP) {
+				return errors.New("Select a home network address.")
+			}
+		case "gateway":
+			if _, e := peer(n); e != nil {
+				return e
+			}
+		default:
+			return errors.New("Invalid connection mode.")
+		}
+		return a.save(config{a.config.Domains, n})
+	}
+	old := a.config.Domains[c.Name]
+	if c.Action == "stop" && old != "" {
+		a.disable(old)
+		return nil
+	}
+	if c.Action == "remove" && old != "" {
+		a.disable(old)
+		next := a.config
+		next.Domains = copyDomains(next.Domains)
+		delete(next.Domains, c.Name)
+		return a.save(next)
+	}
+	if e := a.refresh(); e != nil {
+		return e
+	}
+	if c.Action == "status" {
+		return nil
+	}
+	port, found := a.ports[c.Name]
+	if !found {
+		return errors.New("Ship missing. Refresh and try again.")
+	}
+	h := strings.ToLower(strings.TrimSpace(c.Domain))
+	if !validDomain(h) {
+		return errors.New("Enter a domain such as ship.example.com without a protocol, path or port.")
+	}
+	for id, other := range a.config.Domains {
+		if h == other && id != c.Name {
+			return errors.New("This domain already belongs to another ship.")
+		}
+	}
+	if c.Action == "save" {
+		if old != "" {
+			a.disable(old)
+		}
+		next := a.config
+		next.Domains = copyDomains(next.Domains)
+		next.Domains[c.Name] = h
+		return a.save(next)
+	}
+	if c.Action == "start" && c.Consent && old == h && c.Network == a.config.Network {
+		if port == 0 {
+			for _, s := range a.ships {
+				if s.Name == c.Name && s.Issue != "" {
+					return errors.New(s.Issue)
+				}
+			}
+			return errors.New("Refresh ships to check the local web port.")
+		}
+		return a.publish(h, c.Name)
+	}
+	return errors.New("Review your settings and confirm before enabling access.")
+}
+
+func copyDomains(d map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range d {
+		out[k] = v
+	}
+	return out
+}
+
+func (a *app) respond(c command, err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	json.NewEncoder(os.Stdout).Encode(map[string]any{"Ships": a.ships, "Config": a.config, "IPs": addresses(), "Enabled": a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel), "PublicKey": base64.StdEncoding.EncodeToString(a.key.PublicKey().Bytes()), "Error": msg, "Action": c.Action})
+}
+
+func main() {
+	home, e := os.UserHomeDir()
+	if e != nil {
+		panic(e)
+	}
+	base := filepath.Join(home, "Library", "Application Support")
+	a, e := newApp(filepath.Join(base, "Crusal"), filepath.Join(base, "orraah", "orraah_ships.json"))
+	if e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		return
+	}
+	defer a.disable("")
+	requests := make(chan command)
+	go func() {
+		defer close(requests)
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			var c command
+			if json.Unmarshal(scanner.Bytes(), &c) == nil {
+				requests <- c
+			}
+		}
+	}()
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case c, ok := <-requests:
+			if !ok {
+				return
+			}
+			a.respond(c, a.apply(c))
+		case <-tick.C:
+			if len(a.enabled) > 0 {
+				a.refresh()
+			}
+		case srv := <-a.failure:
+			if srv == a.server {
+				a.disable("")
+			}
+		}
+	}
+}

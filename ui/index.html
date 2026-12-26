@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crusal</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="sigil.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div id="shell">
+      <header id="titlebar">
+        <img width="24" height="24" src="crusal.svg" alt="" /><strong
+          >Crusal</strong
+        ><span id="version">v0.2.0 Beta 1</span>
+        <div class="grow"></div>
+        <button
+          data-action="minimize"
+          data-icon="minus"
+          aria-label="Minimize"
+        ></button>
+        <button data-action="zoom" data-icon="zoom" aria-label="Zoom"></button>
+        <button
+          data-action="hide"
+          data-icon="close"
+          aria-label="Hide window"
+          title="Hide window. Use ⌘Q to stop all routes and quit."
+        ></button>
+      </header>
+      <div id="body">
+        <nav>
+          <button data-action="ships" class="active">
+            <i data-icon="server"></i>Ships <span id="total"></span>
+          </button>
+          <button data-action="domains">
+            <i data-icon="globe"></i>Domains <span id="count"></span>
+          </button>
+          <button data-action="connection">
+            <i data-icon="route"></i>Connection
+          </button>
+          <button data-action="refresh">
+            <i data-icon="refresh"></i>Refresh ships
+          </button>
+          <div class="grow"></div>
+          <button data-action="guide">
+            <i data-icon="help"></i>Setup guide
+          </button>
+          <button data-action="settings">
+            <i data-icon="gear"></i>Settings
+          </button>
+        </nav>
+        <main>
+          <div class="toolbar">
+            <div class="grow">
+              <h1>Ships</h1>
+              <div id="stats" class="muted">Reading Orraah…</div>
+            </div>
+            <div id="views" role="group" aria-label="Layout">
+              <button
+                data-action="list"
+                data-icon="list"
+                aria-label="List"
+                title="List"
+              ></button>
+              <button
+                data-action="tiles"
+                data-icon="tiles"
+                aria-label="Tiles"
+                title="Tiles"
+              ></button>
+              <button
+                data-action="table"
+                data-icon="table"
+                aria-label="Table"
+                title="Table"
+              ></button>
+            </div>
+            <label class="search"
+              ><i data-icon="search"></i
+              ><input
+                type="search"
+                aria-label="Search ships"
+                placeholder="Search ships"
+                id="search"
+            /></label>
+            <button class="primary" data-action="add">
+              <i data-icon="plus"></i>Add domain
+            </button>
+          </div>
+          <div id="error" role="alert" hidden></div>
+          <section id="list"></section>
+        </main>
+        <aside id="detail"></aside>
+      </div>
+    </div>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>
