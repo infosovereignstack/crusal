@@ -18,7 +18,7 @@
       <header id="titlebar">
         <img width="24" height="24" src="crusal.svg" alt="" />
         <div class="brand">
-          <strong>Crusal</strong><span id="version">v0.4.0</span>
+          <strong>Crusal</strong><span id="version">v0.4.1</span>
         </div>
         <div class="grow"></div>
         <button
@@ -69,7 +69,7 @@
           <div class="toolbar">
             <div class="grow">
               <h1>Ships</h1>
-              <div id="stats" class="muted">Reading Orraah…</div>
+              <div id="stats" class="muted">Looking for ships…</div>
             </div>
             <div id="views" role="group" aria-label="Layout">
               <button
@@ -105,6 +105,7 @@
           </div>
           <div id="error" role="alert" hidden></div>
           <section id="list"></section>
+          <button id="choosePier" class="link" data-action="choosePier" hidden>Choose pier folder…</button>
           <section id="workspace" hidden></section>
         </main>
         <aside id="detail"></aside>

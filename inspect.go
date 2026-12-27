@@ -32,6 +32,9 @@ func (r *report) metadata(reg string, s ship) {
 	if ports := udpLine.FindAllStringSubmatch(sockets, -1); len(ports) == 1 {
 		r.Ames = ports[0][1]
 	}
+	if s.worker != 0 {
+		return
+	}
 	// Only expose numeric replay and loom fields from the latest local boot.
 	logs, _ := filepath.Glob(filepath.Join(filepath.Dir(reg), "ship-logs", s.Name+"-*.log.txt"))
 	var latest string
@@ -73,20 +76,12 @@ func (r *report) metadata(reg string, s ship) {
 
 // Only fixed, read-only generators are sent over the verified loopback
 // listener. Never forward UI-provided Dojo expressions or access codes.
-func inspect(reg, name, desk string) report {
-	r := report{Action: "inspected", Name: name, Desk: desk, Problem: "Start the ship in Orraah and verify its local ports first."}
+func inspect(reg, name, desk string, s ship) report {
+	r := report{Action: "inspected", Name: name, Desk: desk, Problem: "Start the ship on this Mac and verify its local ports first."}
 	if !shipID.MatchString(name) || (desk != "" && !deskID.MatchString(desk)) {
 		return r
 	}
-	ships, _ := discover(reg)
-	var s ship
-	for _, v := range ships {
-		if v.Name == name {
-			s = v
-			break
-		}
-	}
-	if s.Port == 0 {
+	if s.Name != name || !s.verified(reg) {
 		return r
 	}
 	if desk == "" {
@@ -97,24 +92,9 @@ func inspect(reg, name, desk string) report {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: false}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	defer client.CloseIdleConnections()
-	query := func(q string) string {
-		body, _ := json.Marshal(map[string]any{"source": map[string]string{"dojo": q}, "sink": map[string]any{"stdout": nil}})
-		req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d", s.lens), bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return ""
-		}
-		defer resp.Body.Close()
-		var txt string
-		if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&txt) != nil {
-			return ""
-		}
-		return strings.TrimSpace(txt)
-	}
-	r.Problem = "The ship did not confirm its identity. Check Orraah or retry when its console is idle."
+	query, closeClient := lensQuery(ctx, s.lens)
+	defer closeClient()
+	r.Problem = "The ship did not confirm its identity. Retry when its console is idle."
 	if query("our") != "~"+name {
 		return r
 	}
@@ -139,4 +119,25 @@ func inspect(reg, name, desk string) report {
 		}
 	}
 	return r
+}
+
+func lensQuery(ctx context.Context, port int) (func(string) string, func()) {
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: false}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	query := func(q string) string {
+		body, _ := json.Marshal(map[string]any{"source": map[string]string{"dojo": q}, "sink": map[string]any{"stdout": nil}})
+		req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d", port), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		var txt string
+		if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&txt) != nil {
+			return ""
+		}
+		return strings.TrimSpace(txt)
+	}
+	return query, client.CloseIdleConnections
 }

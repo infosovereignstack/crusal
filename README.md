@@ -2,37 +2,43 @@
 
 # Crusal
 
-Give an Urbit ship running in Orraah its own HTTPS address. Keep the pier on your Mac and use a domain you control.
+Give an Urbit ship running in Terminal or Orraah its own HTTPS address. Keep the pier on your Mac and use a domain you control.
 
-**[Download Crusal for Mac](https://github.com/infosovereignstack/crusal/releases/download/v0.4.0/Crusal-0.4.0-arm64.dmg)** · [Setup guide](docs/setup.md) · [Report a bug](https://github.com/infosovereignstack/crusal/issues/new?template=beta.yml)
+**[Download Crusal for Mac](https://github.com/infosovereignstack/crusal/releases/download/v0.4.1/Crusal-0.4.1-arm64.dmg)** · [Setup guide](docs/setup.md) · [Report a bug](https://github.com/infosovereignstack/crusal/issues/new?template=beta.yml)
 
 ![Crusal showing five simulated ships and two paused domains](docs/overview.png)
 
 ## Install Crusal
 
-You’ll need an **Apple Silicon Mac**, macOS 13 or newer and a ship managed by Orraah on the same Mac. Local testing has been on macOS 26.
+You’ll need an **Apple Silicon Mac**, macOS 13 or newer and a ship running under your macOS account in Terminal or Orraah. Local testing has been on macOS 26.
 
-1. Download **Crusal-0.4.0-arm64.dmg** from [GitHub Releases](https://github.com/infosovereignstack/crusal/releases/tag/v0.4.0). The automatic source code downloads are for developers.
+1. Download **Crusal-0.4.1-arm64.dmg** from [GitHub Releases](https://github.com/infosovereignstack/crusal/releases/tag/v0.4.1). The automatic source code downloads are for developers.
 2. Compare the output of the command below with the SHA-256 value on the release page. Stop if they differ.
 3. Quit any running copy with **⌘Q**. Open the DMG and **drag Crusal onto the Applications folder** in its window. Replace your previous copy if upgrading.
 4. Eject **Install Crusal** in Finder. Launch **Crusal** from Applications. Opening the app directly from Downloads or a mounted disk image runs it from that location.
 5. Closing the Crusal window hides it and leaves routes running. Use the Dock to reopen it. Quitting stops remote access. Existing domain settings survive upgrades.
 
 ```sh
-shasum -a 256 ~/Downloads/Crusal-0.4.0-arm64.dmg
+shasum -a 256 ~/Downloads/Crusal-0.4.1-arm64.dmg
 ```
 
 **This build is ad hoc signed and has no Apple notarization.** The checksum confirms the file matches the release. It cannot verify the developer. If macOS cannot verify the developer, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only if you trust this build, use **System Settings → Privacy & Security → Open Anyway** after the first launch attempt. Stop if macOS reports malware or damage.
 
 ## Start with a local test
 
-1. Open a test ship in Orraah and wait for Landscape. Open Crusal and allow access to the pier folder if prompted.
-2. Wait for automatic discovery, select the ship and choose **Open Landscape**. Check that the expected ship opens.
+1. Start a test ship in Terminal or Orraah and wait for Landscape. Open Crusal and allow access to the pier folder if prompted.
+2. Wait about ten seconds for discovery. If the ship is missing, use **Ships → Choose pier folder…** and select its running pier. Select the ship and choose **Open Landscape**. Check that the expected ship opens.
 3. Optionally save a subdomain, then quit and reopen Crusal. The domain should still be there with access paused.
 
 You can complete this test without changing DNS or opening a router port. Crusal never asks for your Urbit login code.
 
-## New in 0.4.0
+## New in 0.4.1
+
+- **Terminal discovery** finds running local Vere ships automatically. Crusal confirms each ship’s name over its verified loopback port, so a custom pier folder name works. [See how it works](docs/setup.md#try-it-locally).
+- **Choose pier folder…** checks a running pier for this session, including ships started with a renamed executable.
+- **Finder icons** now render correctly at small sizes.
+
+## App features
 
 - **Updates** checks GitHub for stable releases at startup and every six hours. Use **Crusal → Check for Updates** for a manual check. Crusal verifies the download and asks before installing and restarting. All routes start paused.
 - **Connection**, **Domain setup** and **Test connection** open in the main window. The background uses native macOS translucency.
@@ -62,7 +68,7 @@ Open **Settings → Copy test summary** and review it before choosing **Report o
 Use Xcode and Go matching `go.mod`. Run `./build.sh` to create the app. The Swift shell exchanges local messages with a bundled Go helper over pipes. Fonts and the Crusal logo are bundled locally. AppKit draws the live, blurred window background. Dependency notices are in the app’s Resources directory.
 
 - `go test ./...` checks routing, configuration and a temporary pair of WireGuard peers.
-- `CRUSAL_LOCAL_TEST=1 go test -v -count=1 ./...` also checks anonymous login pages over loopback HTTPS against running Orraah ships.
+- `CRUSAL_LOCAL_TEST=1 go test -v -count=1 ./...` also checks anonymous login pages over loopback HTTPS against running Orraah ships. Set `CRUSAL_TERMINAL_TEST=1` to test local Vere discovery and the login pages without the registry.
 - `CRUSAL_KEYCHAIN_TEST=1 go test -run TestLocalKeychain -count=1` checks writing, reading and deleting a disposable login Keychain entry.
 - `python3 ui_test.py` uses Playwright and Chromium with a temporary registry after building.
 - `./preview.sh` launches a separate preview build with temporary settings and uses sample ship names to verify the native window and preview the tabs. The connection preview may show a local network address. Only publish the simulated overview generated by the UI test.
@@ -78,4 +84,4 @@ build/dmg-tools/bin/python -m pip install dmgbuild==2.0.0
 ./package.sh
 ```
 
-The script archives tracked files, builds both executables, creates a read-only disk image with an Applications shortcut and verifies a copied bundle. It writes the DMG and checksum to `build/`. Keep the release tag, bundle version and asset name in sync. The updater looks for a stable tag like `v0.4.0` with `Crusal-0.4.0-arm64.dmg` and its GitHub-provided SHA-256 digest.
+The script archives tracked files, builds both executables, creates a read-only disk image with an Applications shortcut and verifies a copied bundle. It writes the DMG and checksum to `build/`. Keep the release tag, bundle version and asset name in sync. The updater looks for a stable tag like `v0.4.1` with `Crusal-0.4.1-arm64.dmg` and its GitHub-provided SHA-256 digest.

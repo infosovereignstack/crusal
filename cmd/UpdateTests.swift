@@ -20,9 +20,12 @@ import CryptoKit
     if CommandLine.arguments.count == 3 {
       let src=URL(fileURLWithPath:CommandLine.arguments[1])
       let dest=URL(fileURLWithPath:CommandLine.arguments[2])
-      let staged=try stageUpdate(src,version:"0.4.0",destination:dest)
+      let plist = try Data(contentsOf: URL(fileURLWithPath: "cmd/Info.plist"))
+      let info = try PropertyListSerialization.propertyList(from: plist, format: nil) as! [String: Any]
+      let version = info["CFBundleShortVersionString"] as! String
+      let staged=try stageUpdate(src,version:version,destination:dest)
       precondition(renamex_np(staged.path,dest.path,UInt32(RENAME_SWAP)) == 0)
-      try validateBundle(dest,version:"0.4.0")
+      try validateBundle(dest,version:version)
       try FileManager.default.removeItem(at:staged)
       print("Verified staging and atomic swap")
     }

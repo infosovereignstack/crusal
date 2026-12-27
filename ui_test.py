@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
     registry.parent.mkdir(parents=True)
     registry.write_text(json.dumps([{'name':n, 'nickname':n.title()} for n in ['nus', 'zod', 'marzod']]))
     helper = subprocess.Popen([root/'build/Crusal.app/Contents/MacOS/crusal-agent'],
-                              env={**os.environ, 'HOME':home}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                              env={**os.environ, 'HOME':home, 'CRUSAL_REGISTRY_ONLY':'1'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def bridge(msg):
         assert msg['Action'] in ['status','save','remove','network','zone','assign','statistics','inspect']
@@ -142,9 +142,14 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as api:
     ships = [dict(Name=name,Title=title,Port=8080+i) for i,(name,title) in enumerate([
         ('sampel-palnet','Home'), ('marzod','Workshop'), ('zod','Garden'),
         ('nus','Field notes'), ('nec','Studio')])]
+    demo.evaluate("window.receive({Action:'status',Ships:[],Enabled:{},Config:{Domains:{},Network:{Mode:'direct'}},Expiry:{},IPs:[]})")
+    assert demo.locator('#list [data-action=choosePier]').is_visible()
+    ships[-1].update(Title='~nec', Source='Terminal')
     demo.evaluate('data=>window.receive(data)', dict(Action='status', Ships=ships, Enabled={},
         Config=dict(Zone='example.org', Domains={'sampel-palnet':'sampel-palnet.example.org','marzod':'marzod.example.org'},
                     Network=dict(Mode='direct',IP='192.168.1.50')), Expiry={}, IPs=['192.168.1.50']))
+    assert demo.locator('#choosePier').is_visible()
+    assert 'Terminal' in demo.locator('.ship').last.inner_text()
     demo.evaluate('document.fonts.ready')
     demo.screenshot(path=str(root/'build/overview.png'))
     demo.locator('[data-action=start]').click()

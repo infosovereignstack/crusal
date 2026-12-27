@@ -29,10 +29,10 @@ type config struct {
 	Network network
 }
 type command struct {
-	Action, Name, Domain, Secret, Desk string
-	Assignments                        map[string]string
-	Network                            network
-	Consent                            bool
+	Action, Name, Domain, Secret, Desk, Folder string
+	Assignments                                map[string]string
+	Network                                    network
+	Consent                                    bool
 }
 type app struct {
 	history                 history
@@ -50,6 +50,8 @@ type app struct {
 	key                     *ecdh.PrivateKey
 	config                  config
 	ships                   []ship
+	terminal                bool
+	selectedPiers           map[string][2]int
 	mu                      sync.RWMutex
 	ports                   map[string]int
 	enabled                 map[string]string
@@ -92,36 +94,72 @@ func newApp(dir, registry string) (*app, error) {
 // Verify the listener again after connecting, before sending headers, cookies or body.
 func (a *app) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	id, _ := ctx.Value(targetID{}).(string)
+	target := a.target(id)
 	d := net.Dialer{Timeout: 3 * time.Second}
 	c, e := d.DialContext(ctx, network, addr)
 	if e != nil {
 		return nil, e
 	}
-	records, _ := discover(a.registry)
-	for _, s := range records {
-		if id != "" && s.Name == id && s.Port > 0 && addr == "127.0.0.1:"+strconv.Itoa(s.Port) {
-			return c, nil
-		}
+	if id != "" && addr == "127.0.0.1:"+strconv.Itoa(target.Port) && target.verified(a.registry) {
+		return c, nil
 	}
 	c.Close()
 	return nil, errors.New("Listener no longer belongs to ship")
 }
 
+func (a *app) target(id string) ship {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, s := range a.ships {
+		if s.Name == id {
+			return s
+		}
+	}
+	return ship{}
+}
+
 func (a *app) refresh() error {
 	ships, e := discover(a.registry)
+	if a.terminal {
+		ps, issue := localProcesses()
+		candidates := terminalCandidates(ps)
+		for root, pair := range a.selectedPiers {
+			if ps[pair[0]] != nil && ps[pair[1]] != nil {
+				continue
+			}
+			extra, _ := localProcesses(pair[0], pair[1])
+			found := false
+			for _, s := range terminalCandidates(extra) {
+				if s.root == root {
+					candidates = append(candidates, s)
+					found = true
+				}
+			}
+			if !found {
+				delete(a.selectedPiers, root)
+			}
+		}
+		ships = mergeLocal(ships, a.ships, candidates)
+		if len(ships) > 0 {
+			e = nil
+		} else if issue != "" {
+			e = errors.New(issue)
+		}
+	}
 	ports := map[string]int{}
 	for _, s := range ships {
 		ports[s.Name] = s.Port
 	}
 	for h, id := range a.enabled {
-		if ports[id] == 0 || a.ports[id] != ports[id] {
+		old := a.target(id)
+		if ports[id] == 0 || !slices.ContainsFunc(ships, func(s ship) bool { return s.Name == id && s.sameProcess(old) }) {
 			a.disable(h)
 		}
 	}
 	a.mu.Lock()
 	a.ports = ports
-	a.mu.Unlock()
 	a.ships = ships
+	a.mu.Unlock()
 	return e
 }
 func (a *app) save(c config) error {
@@ -141,6 +179,8 @@ func (a *app) save(c config) error {
 }
 func (a *app) apply(c command) error {
 	switch c.Action {
+	case "choosePier":
+		return a.choosePier(c.Folder)
 	case "statistics":
 		switch c.Domain {
 		case "1h":
@@ -274,6 +314,16 @@ func copyDomains(d map[string]string) map[string]string {
 }
 
 func (a *app) respond(c command, err error) {
+	chosen := ""
+	if c.Action == "choosePier" && err == nil {
+		root, _ := filepath.EvalSymlinks(c.Folder)
+		for _, s := range a.ships {
+			if s.root == root && s.Port > 0 {
+				chosen = s.Name
+				break
+			}
+		}
+	}
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -284,7 +334,7 @@ func (a *app) respond(c command, err error) {
 	json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"Gateway": gateway, "Checks": a.checks, "Probe": a.probe,
 		"RouterStatus": a.routerStatus, "DNSStatus": a.dnsStatus,
-		"Ships": a.ships, "Config": a.config, "IPs": addresses(),
+		"Chosen": chosen, "Ships": a.ships, "Config": a.config, "IPs": addresses(),
 		"Suggestions": a.suggestions(),
 		"Trends":      a.history.view(a.span, time.Now().Unix()),
 		"Enabled":     a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel),
@@ -304,6 +354,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, e)
 		return
 	}
+	a.terminal = os.Getenv("CRUSAL_REGISTRY_ONLY") != "1"
 	defer a.disable("")
 	a.history = loadHistory(a.dir)
 	snapshots := make(chan map[string]sample, 1)
@@ -340,7 +391,7 @@ func main() {
 			if c.Action == "inspect" {
 				if !a.inspecting {
 					a.inspecting = true
-					go func() { reports <- inspect(a.registry, c.Name, c.Desk) }()
+					go func() { reports <- inspect(a.registry, c.Name, c.Desk, a.target(c.Name)) }()
 				} else {
 					json.NewEncoder(os.Stdout).Encode(report{Action: "inspected", Name: c.Name, Problem: "A ship check is already running. Try again shortly."})
 				}

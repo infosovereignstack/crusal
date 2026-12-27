@@ -18,6 +18,7 @@ git archive HEAD | tar -xf - -C "$stage"
 export GOCACHE="${GOCACHE:-$PWD/build/go-cache}"
 (
   cd "$stage"
+  export CLANG_MODULE_CACHE_PATH="$PWD/build/swift-cache"
   ./build.sh
   app=build/Crusal.app
   test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
@@ -37,6 +38,7 @@ export GOCACHE="${GOCACHE:-$PWD/build/go-cache}"
   diff -r "$app/Contents" "$mount/Crusal.app/Contents"
   ditto "$mount/Crusal.app" "$stage/installed/Crusal.app"
   codesign --verify --strict --deep "$stage/installed/Crusal.app"
+  swift cmd/CheckIcon.swift "$stage/installed/Crusal.app"
   hdiutil detach "$mount"
   trap - EXIT
   shasum -a 256 "$name" > "$name.sha256"

@@ -34,7 +34,7 @@ func TestListenerIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := "p10\n" + executableRecord(t, run) + "f9\ntIPv4\nn*:8082\nTST=LISTEN\n"
-	if issue := listenerIssue(s, 8082, table); issue != "" {
+	if issue := listenerIssue(s, 8082, parseProcesses(table)); issue != "" {
 		t.Fatal(issue)
 	}
 	for _, bad := range []string{
@@ -47,7 +47,7 @@ func TestListenerIdentity(t *testing.T) {
 		strings.Replace(table, "IPv4", "IPv6", 1),
 		strings.Replace(table, "LISTEN", "ESTABLISHED", 1),
 	} {
-		if listenerIssue(s, 8082, bad) == "" {
+		if listenerIssue(s, 8082, parseProcesses(bad)) == "" {
 			t.Fatal("accepted unverified listener")
 		}
 	}
@@ -71,7 +71,7 @@ func TestVereHardLink(t *testing.T) {
 	}
 	for _, path := range []string{live, run} {
 		table := "p99\n" + executableRecord(t, path) + "f8\ntIPv4\nn*:80\nTST=LISTEN\n"
-		if issue := listenerIssue(r, 80, table); issue != "" {
+		if issue := listenerIssue(r, 80, parseProcesses(table)); issue != "" {
 			t.Fatal(issue)
 		}
 	}
@@ -83,7 +83,7 @@ func TestVereHardLink(t *testing.T) {
 	if err := os.WriteFile(run, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if listenerIssue(r, 80, old) == "" {
+	if listenerIssue(r, 80, parseProcesses(old)) == "" {
 		t.Fatal("accepted stale executable after .run replacement")
 	}
 }
@@ -230,7 +230,24 @@ func TestOrraah(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = a.refresh(); e != nil {
+	testShipLogins(t, a)
+}
+
+func TestTerminalLogins(t *testing.T) {
+	if os.Getenv("CRUSAL_TERMINAL_TEST") != "1" {
+		t.Skip("optional local Terminal test")
+	}
+	a, e := newApp(t.TempDir(), "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	a.terminal = true
+	testShipLogins(t, a)
+}
+
+func testShipLogins(t *testing.T, a *app) {
+	t.Helper()
+	if e := a.refresh(); e != nil {
 		t.Fatal(e)
 	}
 	server := httptest.NewUnstartedServer(a)
@@ -302,22 +319,22 @@ func TestLinkedPier(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := "p42\n" + executableRecord(t, run) + "f1\ntIPv4\nn127.0.0.1:8080\nTST=LISTEN\n"
-	if port, issue := checkPort(r, r.Name, table, ""); port != 0 || !strings.Contains(issue, ".http.ports") {
+	if port, issue := checkPort(r, r.Name, parseProcesses(table), ""); port != 0 || !strings.Contains(issue, ".http.ports") {
 		t.Fatal("missing port file", port, issue)
 	}
 	if err := os.WriteFile(filepath.Join(pier, ".http.ports"), []byte("12321 insecure loopback\n8080 insecure public\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if port, issue := checkPort(r, r.Name, table, ""); port != 8080 || issue != "" {
+	if port, issue := checkPort(r, r.Name, parseProcesses(table), ""); port != 8080 || issue != "" {
 		t.Fatal("linked pier", port, issue)
 	}
-	if port, issue := checkPort(r, r.Name, table, "timeout"); port != 0 || issue != "timeout" {
+	if port, issue := checkPort(r, r.Name, parseProcesses(table), "timeout"); port != 0 || issue != "timeout" {
 		t.Fatal("accepted incomplete table", port, issue)
 	}
-	if port, issue := checkPort(r, r.Name, "", ""); port != 0 || !strings.Contains(issue, "process") {
+	if port, issue := checkPort(r, r.Name, nil, ""); port != 0 || !strings.Contains(issue, "process") {
 		t.Fatal("missing process", port, issue)
 	}
-	if port, issue := checkPort(r, "wrong", table, ""); port != 0 || issue == "" {
+	if port, issue := checkPort(r, "wrong", parseProcesses(table), ""); port != 0 || issue == "" {
 		t.Fatal("wrong ship", port, issue)
 	}
 }

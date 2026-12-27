@@ -134,6 +134,7 @@ function render() {
   $("#body").classList.toggle("closed", workspace || !panel);
   $(".toolbar").hidden = workspace;
   $("#list").hidden = workspace;
+  $("#choosePier").hidden = workspace || tab !== "ships" || !ships.length;
   $("#workspace").hidden = !workspace;
   for (const b of document.querySelectorAll("nav button")) {
     b.classList.toggle("active", b.dataset.action === tab);
@@ -182,7 +183,9 @@ function render() {
         const h = conf[s.Name];
         const enabled = !!state.Enabled[h];
         const title = esc(tab === "domains" ? h : s.Title);
-        const subtitle = esc(tab === "domains" ? s.Title : "~" + s.Name);
+        const subtitle = esc(
+          tab === "domains" ? s.Title : s.Source === "Terminal" ? "Terminal" : "~" + s.Name
+        );
         const manage = '<span class="manage">Manage</span>';
         const open = `<button class="ship" data-id="${esc(
           s.Name
@@ -218,8 +221,8 @@ function render() {
       : empty(
           "server",
           "No ships found",
-          "Open Orraah on this Mac and start a ship. Once Landscape loads, refresh here.",
-          button("refresh", "Refresh")
+          "Start your ship in Terminal or Orraah on this Mac. Crusal checks automatically once Landscape is ready.",
+          button("choosePier", "Choose pier folder…")
         ));
   if (filtered.length && layout === "table")
     $("#list").insertAdjacentHTML(
@@ -394,6 +397,13 @@ window.receive = (data) => {
   if (data.Action === "zone") zoneDraft = null;
   if (data.Action === "network" && tab === "connection")
     $("main").scrollTop = 0;
+  if (data.Action === "choosePier") {
+    selected = data.Chosen;
+    panel = true;
+    advanced = false;
+    $("#search").value = "";
+    if (layout === "table") layout = "list";
+  }
   if (data.Action === "save") {
     panel = true;
     advanced = false;
@@ -413,7 +423,7 @@ window.receive = (data) => {
         Title: "~" + name,
         Port: 0,
         Issue:
-          "This ship is missing from Orraah. Check that it’s listed on this Mac and refresh.",
+          "Start this ship in Terminal or Orraah on this Mac. If it stays missing, choose its pier folder.",
       });
   }
   if (first && ships.length) {
@@ -429,6 +439,7 @@ window.receive = (data) => {
       render();
   }
   const notices = {
+    choosePier: "Running pier verified",
     zone: "Domain setup saved",
     assign: "Ship addresses saved with access paused",
     save: "Domain saved with access paused",
@@ -454,7 +465,7 @@ function show(title, body, actions = "") {
 const cancel = () => button("cancel", "Cancel");
 function edit(choose) {
   if (!ships.length) {
-    toast("Open a ship in Orraah first.");
+    toast("Start a ship in Terminal or Orraah first.");
     return;
   }
   const s = choose
@@ -756,7 +767,7 @@ function domainSetup() {
         ? "Save the suggested addresses together. Existing assignments stay unchanged."
         : ships.length
         ? "Your saved addresses stay unchanged. Use Domains to edit individual names."
-        : "Open a ship in Orraah and refresh to get a suggested address."
+        : "Start a ship in Terminal or Orraah to get a suggested address."
     }</p>
     <div class="addresses">${ships
       .map((s) => {
@@ -1009,8 +1020,8 @@ function testSummary() {
     "Crusal " + $("#version").textContent,
     "macOS " + (state.OSVersion || "unknown") + " (Apple Silicon)",
     "Connection: " + label(),
-    "Orraah registry: " +
-      (state.Action === "status" && state.Error ? "check failed" : "loaded"),
+    "Local discovery: " +
+      (state.Action === "status" && state.Error ? "check failed" : "checked"),
     "Verified ships: " +
       ships.filter((s) => s.Port).length +
       " of " +
@@ -1234,9 +1245,12 @@ document.addEventListener("click", (e) => {
       $("#search").value = "";
       render();
       break;
+    case "choosePier":
+      send(act);
+      break;
     case "refresh":
       send("status");
-      toast("Refreshing Orraah ships…");
+      toast("Checking local ships…");
       break;
     case "cancel":
       modal.close();

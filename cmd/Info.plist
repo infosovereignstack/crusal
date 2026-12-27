@@ -6,10 +6,10 @@
 <key>CFBundleExecutable</key><string>Crusal</string>
 <key>CFBundleIconFile</key><string>Crusal.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.4.1</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Reach your home router to manage a temporary HTTPS port mapping when you enable automatic forwarding.</string>
-<key>NSDocumentsFolderUsageDescription</key><string>Check your Orraah ships’ web ports to match each domain to its ship.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Check your local ships’ web ports to match each domain to its ship.</string>
 </dict></plist>

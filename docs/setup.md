@@ -4,11 +4,16 @@
 
 ## Try it locally
 
-Open **Crusal**. Start a ship in Orraah and grant access to its pier folder if macOS asks. Crusal checks the recorded process, executable file identity, public web port and TCP listener before showing a ship as running. Click **Manage** and **Open Landscape** to reach the local ship. Enter your login code only on the ship’s own login page.
+1. Start a ship in Terminal or Orraah under the same macOS account as Crusal. Leave the ship running and wait for Landscape to load.
+2. Open **Crusal → Ships**. Crusal checks for ships every ten seconds while the window is visible. Allow access to the pier folder if macOS asks.
+3. If a Terminal ship is missing, click **Choose pier folder…** and select the ship’s own folder containing `.urb`. This also works for a renamed Vere executable. A manual selection lasts for the current run of Crusal and the ship. Repeat it after either restarts if automatic detection misses the ship.
+4. Select **Manage → Open Landscape** and check the ship name before signing in. Enter your login code only on the ship’s own login page.
 
-Vere can give the same executable two names, `.run` and a versioned file under `.bin/live`. Crusal compares the device and inode of the running executable with the pier’s `.run` file, so both names work. The same process must own the ship’s web listener.
+**Terminal** discovery looks for local `urbit`, `vere` and `.run` processes. Crusal matches the worker holding `.vere.lock` and pier storage to its parent process and checks the listeners listed in `.http.ports`. It uses the read-only `our` query on the local loopback port to confirm the ship name, even for a custom folder. Both the IPv4 web listener and a separate working loopback listener are required. Ships running over SSH on a different computer or inside a VM or container are outside this check. Discovery leaves remote access off.
 
-If the ship shows **Unverified**, open **Manage → Overview** and read the message above **Check again**. Check that Orraah opens Landscape on this Mac. If macOS denied access, allow Crusal to read the folder containing the pier and reopen the app. Verification checks the local process before any router or DNS setup matters. The app keeps remote access off until it verifies the port. You can share the message without sending a login code or the Orraah registry.
+**Orraah** discovery uses the registry when present. Vere can give the same executable two names, `.run` and a versioned file under `.bin/live`. Crusal compares the device and inode of the running executable with the pier’s `.run` file, so both names work. The same process must own the ship’s web listener.
+
+If the ship shows **Unverified**, open **Manage → Overview** and read the message above **Check again**. Check that Landscape opens locally on this Mac. If macOS denied access, allow Crusal to read the folder containing the pier and reopen the app. Verification checks the local process before any router or DNS setup matters. The app keeps remote access off until it verifies the port. You can share the message without sending a login code or the Orraah registry.
 
 Use **Add domain** to save one ASCII hostname per ship. For instance, `chat.example.com` and `draw.example.com` can both point to the same Mac. Use a domain you control in place of the example. Saving a name only makes a local assignment. Router automation and Namecheap updates require a separate opt-in. Public certificate validation happens on the first HTTPS connection.
 
@@ -116,7 +121,7 @@ backend crusal_mac
 
 ## Statistics and Advanced
 
-**Statistics** uses the pier sizes Orraah reports. Crusal samples macOS CPU and packet counters for verified ship processes about once a minute. CPU includes workers. Packets are cumulative received and sent counts for the process. Counters can reset on restart or socket changes. Missing readings stay blank. The ranges limit how much recorded history is displayed. The app keeps up to 30 days in `statistics.json` under its Application Support folder. Quit Crusal and delete that file to clear local history.
+**Statistics** uses the pier sizes Orraah reports. Terminal ships have no disk size reading. Crusal samples macOS CPU and packet counters for verified ship processes about once a minute. CPU includes workers. Packets are cumulative received and sent counts for the process. Counters can reset on restart or socket changes. Missing readings stay blank. The ranges limit how much recorded history is displayed. The app keeps up to 30 days in `statistics.json` under its Application Support folder. Quit Crusal and delete that file to clear local history.
 
 **Ships → Manage → Advanced** uses verified local ports to request the selected ship’s identity, sponsor, life and rift, and verbose `+vats` output. Select a desk’s **+vats** button to refresh that desk alone. The displayed replay event and detected loom may come from the latest boot lines in Orraah’s local log. The replay event can be behind the current ship. Missing fields mean the local source did not supply them. Desk reports stay in memory. Review the output before sharing it.
 
@@ -128,7 +133,7 @@ The app asks before downloading and checks the disk image against the asset dige
 
 ## Local data and scope
 
-- Orraah’s registry and per-pier port files are read only. Crusal never uses access codes or sends the full registry to the interface.
+- Crusal reads process and open-file information for discovery. It leaves the pier files and Orraah registry unchanged. Crusal never uses access codes or sends the full registry to the interface.
 - Settings, a per-installation WireGuard key and TLS cache live in `~/Library/Application Support/Crusal`. Protect this directory and its backups. The private key uses file permissions 0600. The WireGuard private key and TLS material remain in local files. Keychain storage covers the Namecheap credential.
-- Keep the Mac awake and Orraah running. Settings persist across launches. Enabled routes and appearance preferences are session-only. There is no login item or automatic gateway deployment.
+- Keep the Mac awake and the ship running. Settings persist across launches. Enabled routes and appearance preferences are session-only. There is no login item or automatic gateway deployment.
 - This build uses ad hoc signing. Before general distribution, test off-network DNS, ACME issuance and renewal, authenticated Urbit event streams and reconnects, review the security model, and sign and notarize a release.

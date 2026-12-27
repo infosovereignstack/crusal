@@ -23,11 +23,12 @@ type entry struct {
 	RuntimeVersion, ZuseVersion, LoomSize string
 }
 type ship struct {
-	Name, Title, Issue            string
+	Name, Title, Issue, Source    string
+	root                          string
 	Port                          int
 	Size                          int64
 	Runtime, Kelvin, Loom, Folder string
-	pid, lens                     int
+	pid, lens, worker             int
 }
 
 func webPort(body string) int {
@@ -55,22 +56,27 @@ func processTable(records []entry) (string, string) {
 	if len(ids) == 0 {
 		return "", ""
 	}
+	return lsofTable("-a", "-u", strconv.Itoa(os.Getuid()), "-p", strings.Join(ids, ","))
+}
+
+func lsofTable(args ...string) (string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-p", strings.Join(ids, ","), "-FpfntTDi").Output()
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", append([]string{"-nP", "-F0pRfntTDi"}, args...)...).Output()
 	if ctx.Err() != nil {
-		return "", "The Mac took too long to report open ports. Refresh ships to try again."
+		return "", "The Mac took too long to report open ports. Try again in a few seconds."
 	}
 	// lsof exits 1 if any requested PID is absent. Check each PID independently.
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return "", "Crusal could not run lsof to check local ports. Quit and reopen Crusal."
 	}
-	return string(out), ""
+	// NUL fields keep embedded newlines in paths from becoming records.
+	return strings.ReplaceAll(strings.ReplaceAll(string(out), "\n", ""), "\x00", "\n"), ""
 }
 
 // Require both the pier's executable and its listening socket on the same PID.
-func listenerIssue(s entry, port int, table string) string {
+func listenerIssue(s entry, port int, table map[int]*localProcess) string {
 	// Vere hard-links .run to .bin/live/vere-… . macOS may report either
 	// name, even for the same running process. Compare the executable's
 	// device and inode from lsof with the current .run on disk.
@@ -83,69 +89,28 @@ func listenerIssue(s entry, port int, table string) string {
 		return "Crusal can’t find a regular .run file in this pier. Check the pier in Orraah and refresh."
 	}
 
-	var match, seen, binary, listener bool
-	var fd, name, kind string
-	var deviceOK, inodeOK, listening bool
-	finish := func() {
-		if !match {
-			return
-		}
-		if fd == "txt" && kind == "REG" && deviceOK && inodeOK {
-			binary = true
-		}
-		if kind == "IPv4" && listening && (name == fmt.Sprint("*:", port) || name == fmt.Sprint("127.0.0.1:", port)) {
-			listener = true
-		}
-	}
-	for _, l := range strings.Split(table, "\n") {
-		if len(l) < 2 {
-			continue
-		}
-		if l[0] == 'p' || l[0] == 'f' {
-			finish()
-			fd, name, kind = "", "", ""
-			deviceOK, inodeOK, listening = false, false, false
-			if l[0] == 'p' {
-				match = l[1:] == strconv.Itoa(s.PID)
-				seen = seen || match
-			} else {
-				fd = l[1:]
-			}
-			continue
-		}
-		if !match || fd == "" {
-			continue
-		}
-		switch l[0] {
-		case 't':
-			kind = l[1:]
-		case 'D':
-			dev, err := strconv.ParseUint(l[1:], 0, 64)
-			deviceOK = err == nil && dev == uint64(uint32(run.Dev))
-		case 'i':
-			ino, err := strconv.ParseUint(l[1:], 10, 64)
-			inodeOK = err == nil && ino == run.Ino
-		case 'n':
-			name = l[1:]
-		case 'T':
-			if l == "TST=LISTEN" {
-				listening = true
+	p := table[s.PID]
+	binary := false
+	if p != nil {
+		for _, f := range p.files {
+			if f.fd == "txt" && f.matches(&run) {
+				binary = true
+				break
 			}
 		}
 	}
-	finish()
 	switch {
-	case !seen:
+	case p == nil:
 		return "Crusal can’t see the process recorded by Orraah. Check that both apps use the same Mac account, then restart the ship in Orraah and refresh."
 	case !binary:
 		return "The running executable doesn’t match this pier’s .run file. Restart the ship in Orraah, wait for Landscape to load, then refresh."
-	case !listener:
+	case !p.listens(port, false):
 		return fmt.Sprintf("The ship process has no verified IPv4 listener on port %d. Wait for Landscape to load in Orraah, then refresh.", port)
 	}
 	return ""
 }
 
-func checkPort(r entry, id, table, tableIssue string) (int, string) {
+func checkPort(r entry, id string, table map[int]*localProcess, tableIssue string) (int, string) {
 	if r.Status != "running" {
 		return 0, "Orraah hasn’t marked this ship as running. Start it on this Mac, then refresh."
 	}
@@ -166,14 +131,14 @@ func checkPort(r entry, id, table, tableIssue string) (int, string) {
 		return 0, "The linked pier folder doesn’t match the ship name. Check the pier in Orraah."
 	}
 	r.PierPath = path
-	data, err := os.ReadFile(filepath.Join(path, ".http.ports"))
+	data, err := pierFile(filepath.Join(path, ".http.ports"))
 	if errors.Is(err, os.ErrPermission) {
 		return 0, permissionIssue
 	}
 	if err != nil {
 		return 0, "Crusal can’t read the pier’s .http.ports file. Wait for Landscape to load in Orraah, then refresh."
 	}
-	port := webPort(string(data))
+	port := webPort(data)
 	if port == 0 {
 		return 0, "The pier’s .http.ports file lists no usable public HTTP port. Check how Orraah started the ship."
 	}
@@ -190,6 +155,9 @@ const permissionIssue = "macOS denied access to the pier. Check Crusal under Sys
 
 func discover(path string) ([]ship, error) {
 	b, e := os.ReadFile(path)
+	if os.IsNotExist(e) {
+		return []ship{}, nil
+	}
 	if e != nil {
 		return nil, errors.New("Cannot read the Orraah registry. Open Orraah on this Mac and refresh.")
 	}
@@ -197,11 +165,15 @@ func discover(path string) ([]ship, error) {
 	if json.Unmarshal(b, &records) != nil {
 		return nil, errors.New("Cannot parse Orraah’s registry. Refresh when it finishes saving.")
 	}
-	table, tableIssue := processTable(records)
+	raw, tableIssue := processTable(records)
+	table := parseProcesses(raw)
 	list := []ship{}
 	for _, r := range records {
 		id := strings.TrimPrefix(r.Name, "~")
-		item := ship{Name: id, Title: r.Nickname, Size: r.PierSizeBytes, Runtime: r.RuntimeVersion, Kelvin: r.ZuseVersion, Loom: r.LoomSize, Folder: filepath.Base(r.PierPath)}
+		item := ship{Name: id, Source: "Orraah", Title: r.Nickname, Size: r.PierSizeBytes, Runtime: r.RuntimeVersion, Kelvin: r.ZuseVersion, Loom: r.LoomSize, Folder: filepath.Base(r.PierPath)}
+		if filepath.IsAbs(r.PierPath) {
+			item.root, _ = filepath.EvalSymlinks(r.PierPath)
+		}
 		if item.Title == "" {
 			item.Title = "~" + id
 		}
@@ -209,8 +181,8 @@ func discover(path string) ([]ship, error) {
 		if item.Port > 0 {
 			item.pid = r.PID
 			if r.LoopbackPort > 0 && r.LoopbackPort <= 65535 && listenerIssue(r, r.LoopbackPort, table) == "" {
-				data, _ := os.ReadFile(filepath.Join(r.PierPath, ".http.ports"))
-				for _, line := range strings.Split(string(data), "\n") {
+				data, _ := pierFile(filepath.Join(r.PierPath, ".http.ports"))
+				for _, line := range strings.Split(data, "\n") {
 					if strings.Join(strings.Fields(line), " ") == fmt.Sprint(r.LoopbackPort, " insecure loopback") {
 						item.lens = r.LoopbackPort
 					}

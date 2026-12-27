@@ -133,7 +133,7 @@ function renderStats() {
            (100 * s.Size) / sizes[0].Size
          }%"></i></i><span>${bytes(s.Size)}</span></div>`
      )
-     .join("") || '<p class="hint">Waiting for Orraah to report pier sizes.</p>'
+     .join("") || '<p class="hint">Pier sizes are available for ships managed by Orraah.</p>'
  }</section>
  <section class="panel total"><b>On disk now</b><strong>${
    sizes.length ? bytes(total) : "—"

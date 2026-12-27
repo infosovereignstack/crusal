@@ -170,6 +170,21 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     if message.name == "crusal", process.isRunning {
       var request = msg
       request.removeValue(forKey: "Secret")
+      // Folder paths must come from an explicit native selection.
+      request = request.filter { $0.key.lowercased() != "folder" }
+      if msg["Action"] as? String == "choosePier" {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose pier"
+        panel.message = "Choose the running ship’s pier folder. Crusal checks it for this session."
+        if panel.runModal() == .OK, let folder = panel.url {
+          request = ["Action": "choosePier", "Folder": folder.path]
+        } else {
+          request = ["Action": "status"]
+        }
+      }
       if msg["Action"] as? String == "connectDNS", let zone = msg["Domain"] as? String {
         let alert = NSAlert()
         alert.messageText = "Connect Namecheap for " + zone

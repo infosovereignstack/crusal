@@ -35,6 +35,6 @@ body:
     id: report
     attributes:
       label: What happened?
-      description: Include your steps, the expected result and what you saw. Redact private details from errors.
+      description: Include your steps, the expected result and what you saw. For detection problems, mention Terminal or Orraah and whether choosing the pier folder helped. Redact private details from errors.
     validations:
       required: true

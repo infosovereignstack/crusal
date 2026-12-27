@@ -532,6 +532,9 @@ aside {
   text-decoration: underline;
   background: none;
 }
+#choosePier {
+  margin-top: 16px;
+}
 .label .link {
   margin-left: auto;
   text-transform: none;
