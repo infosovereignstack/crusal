@@ -1,6 +1,6 @@
-name: Beta feedback
+name: Crusal feedback
 description: Report a problem with Crusal on macOS
-title: "[Beta] "
+title: "[Crusal] "
 body:
   - type: markdown
     attributes:
@@ -12,6 +12,8 @@ body:
       label: Where did this happen?
       options:
         - Install or launch
+        - Updates
+        - Statistics or Advanced
         - Ship detection or Open Landscape
         - Saving a domain
         - Domain setup or Namecheap Dynamic DNS

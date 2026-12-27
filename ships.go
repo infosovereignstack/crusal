@@ -17,12 +17,17 @@ import (
 
 // Decode only the fields needed for discovery. Never pass the registry to the webview.
 type entry struct {
-	Name, Nickname, PierPath, Status string
-	PID                              int
+	Name, Nickname, PierPath, Status      string
+	PID, LoopbackPort                     int
+	PierSizeBytes                         int64
+	RuntimeVersion, ZuseVersion, LoomSize string
 }
 type ship struct {
-	Name, Title, Issue string
-	Port               int
+	Name, Title, Issue            string
+	Port                          int
+	Size                          int64
+	Runtime, Kelvin, Loom, Folder string
+	pid, lens                     int
 }
 
 func webPort(body string) int {
@@ -196,11 +201,22 @@ func discover(path string) ([]ship, error) {
 	list := []ship{}
 	for _, r := range records {
 		id := strings.TrimPrefix(r.Name, "~")
-		item := ship{Name: id, Title: r.Nickname}
+		item := ship{Name: id, Title: r.Nickname, Size: r.PierSizeBytes, Runtime: r.RuntimeVersion, Kelvin: r.ZuseVersion, Loom: r.LoomSize, Folder: filepath.Base(r.PierPath)}
 		if item.Title == "" {
 			item.Title = "~" + id
 		}
 		item.Port, item.Issue = checkPort(r, id, table, tableIssue)
+		if item.Port > 0 {
+			item.pid = r.PID
+			if r.LoopbackPort > 0 && r.LoopbackPort <= 65535 && listenerIssue(r, r.LoopbackPort, table) == "" {
+				data, _ := os.ReadFile(filepath.Join(r.PierPath, ".http.ports"))
+				for _, line := range strings.Split(string(data), "\n") {
+					if strings.Join(strings.Fields(line), " ") == fmt.Sprint(r.LoopbackPort, " insecure loopback") {
+						item.lens = r.LoopbackPort
+					}
+				}
+			}
+		}
 		list = append(list, item)
 	}
 	return list, nil

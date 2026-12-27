@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,7 +16,7 @@ import (
 	"time"
 )
 
-type diagnostics struct{ PublicIP, Wildcard, Host, Resolution, Home, Problem string }
+type diagnostics struct{ PublicIP, Wildcard, WildcardHost, Host, Resolution, Home, Problem string }
 
 func publicIPv4(s string) bool {
 	ip, e := netip.ParseAddr(s)
@@ -131,7 +132,12 @@ func (a *app) diagnose(id string) {
 	}
 	if a.config.Zone != "" {
 		d.Home = resolve(ctx, "home."+a.config.Zone, d.PublicIP)
-		d.Wildcard = resolve(ctx, "check-"+rand.Text()[:12]+".ships."+a.config.Zone, d.PublicIP)
+		suffix := a.config.Zone
+		if strings.HasSuffix(d.Host, ".ships."+suffix) {
+			suffix = "ships." + suffix
+		}
+		d.WildcardHost = "*." + suffix
+		d.Wildcard = resolve(ctx, "check-"+strings.ToLower(rand.Text()[:12])+"."+suffix, d.PublicIP)
 	}
 	a.checks = d
 }
@@ -143,7 +149,7 @@ func (a *app) configureDNS(c command) error {
 	next := a.config
 	if c.Action == "zone" {
 		zone := strings.ToLower(strings.TrimSpace(c.Domain))
-		if zone != "" && (!validDomain(zone) || !validDomain("home.ships."+zone)) {
+		if zone != "" && (!validDomain(zone) || !validDomain("home."+zone)) {
 			return errors.New("Enter your domain, such as example.org, without a wildcard or URL.")
 		}
 		if next.DDNS && zone != next.Zone {
@@ -188,8 +194,50 @@ func (a *app) configureDNS(c command) error {
 	return nil
 }
 
-func managed(zone, host string) bool {
-	return zone != "" && strings.HasSuffix(host, ".ships."+zone)
+// Keep existing *.ships routes working. A custom alias in the parent zone
+// must not silently start home DDNS just because it shares the suffix.
+func managed(zone, host, id string) bool {
+	return zone != "" && (strings.HasSuffix(host, ".ships."+zone) || host == shipHost(zone, id))
+}
+
+func shipHost(zone, id string) string {
+	label := strings.ToLower(id)
+	host := label + "." + zone
+	if zone == "" || label == "home" || strings.Contains(label, ".") || !validDomain(host) {
+		return ""
+	}
+	return host
+}
+
+// Only offer names that can be assigned without changing an existing route.
+func (a *app) suggestions() map[string]string {
+	out := map[string]string{}
+	taken := map[string]bool{}
+	for _, h := range a.config.Domains {
+		taken[h] = true
+	}
+	for _, s := range a.ships {
+		h := shipHost(a.config.Zone, s.Name)
+		if h != "" && !taken[h] && a.config.Domains[s.Name] == "" {
+			out[s.Name] = h
+			taken[h] = true
+		}
+	}
+	return out
+}
+
+func (a *app) assign(c command) error {
+	if err := a.refresh(); err != nil {
+		return err
+	}
+	names := a.suggestions()
+	if len(names) == 0 || !maps.Equal(names, c.Assignments) {
+		return errors.New("The available addresses changed. Refresh ships and review the list again.")
+	}
+	next := a.config
+	next.Domains = copyDomains(next.Domains)
+	maps.Copy(next.Domains, names)
+	return a.save(next)
 }
 
 type dnsOutcome struct {
@@ -228,8 +276,8 @@ func syncDNS(ctx context.Context, c config) string {
 // Keep the UI and Pause action responsive while Keychain or DNS is slow.
 func (a *app) manageDNS() {
 	needed := false
-	for h := range a.enabled {
-		if managed(a.config.Zone, h) {
+	for h, id := range a.enabled {
+		if managed(a.config.Zone, h, id) {
 			needed = true
 		}
 	}

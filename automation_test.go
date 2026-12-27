@@ -30,8 +30,14 @@ func TestDNSPolicy(t *testing.T) {
 			t.Fatal(ip)
 		}
 	}
-	if !managed("example.org", "zod.ships.example.org") || managed("example.org", "zod.ships.example.org.net") || managed("example.org", "zod.example.org") {
-		t.Fatal("wrong DDNS scope")
+	for h, want := range map[string]bool{
+		"zod.example.org": true, "zod.ships.example.org": true, "old.ships.example.org": true,
+		"zod.ships.example.org.net": false, "www.example.org": false, "zod.example.org.net": false,
+		"other.zod.example.org": false, "example.org": false,
+	} {
+		if managed("example.org", h, "zod") != want {
+			t.Fatal("wrong DDNS scope", h)
+		}
 	}
 	if dnsResult([]net.IP{net.ParseIP("1.1.1.1")}, "1.1.1.1") != "Matches target IPv4" || !strings.Contains(dnsResult([]net.IP{net.ParseIP("::1")}, "1.1.1.1"), "AAAA") {
 		t.Fatal("address comparison")
@@ -69,6 +75,38 @@ func TestDNSPolicy(t *testing.T) {
 		if err := updateDNS(ctx, c, "example.org", secret, ip); err != errDDNS {
 			t.Fatal("unsafe error")
 		}
+	}
+}
+
+func TestAssignShipAddresses(t *testing.T) {
+	dir := t.TempDir()
+	reg := filepath.Join(dir, "ships.json")
+	if err := os.WriteFile(reg, []byte(`[{"name":"~zod"},{"name":"marzod"},{"name":"nus"},{"name":"home"},{"name":"bad.name"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(dir, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.config.Zone = "example.org"
+	a.config.Domains["marzod"] = "custom.ships.example.org"
+	a.config.Domains["another"] = "nus.example.org"
+	if err := a.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	names := a.suggestions()
+	if len(names) != 1 || names["zod"] != "zod.example.org" {
+		t.Fatal(names)
+	}
+	if err := a.apply(command{Action: "assign", Assignments: map[string]string{"zod": "wrong.example.org"}}); err == nil {
+		t.Fatal("accepted a stale plan")
+	}
+	if err := a.apply(command{Action: "assign", Assignments: names}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.suggestions()) != 0 || len(a.enabled) != 0 || a.config.Domains["zod"] != "zod.example.org" ||
+		a.config.Domains["marzod"] != "custom.ships.example.org" || a.config.Domains["another"] != "nus.example.org" {
+		t.Fatal("assignment overwrote an address or enabled a route")
 	}
 }
 

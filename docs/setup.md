@@ -1,6 +1,6 @@
 # Set up Crusal
 
-[Install the beta](../README.md#install-the-beta) · [Direct](#direct) · [WireGuard gateway](#wireguard-gateway) · [Local data](#local-data-and-scope)
+[Install Crusal](../README.md#install-crusal) · [Direct](#direct) · [WireGuard gateway](#wireguard-gateway) · [Local data](#local-data-and-scope)
 
 ## Try it locally
 
@@ -8,27 +8,29 @@ Open **Crusal**. Start a ship in Orraah and grant access to its pier folder if m
 
 Vere can give the same executable two names, `.run` and a versioned file under `.bin/live`. Crusal compares the device and inode of the running executable with the pier’s `.run` file, so both names work. The same process must own the ship’s web listener.
 
-If the ship shows **Unverified**, open **Manage → Overview** and read the message above **Refresh ships**. Check that Orraah opens Landscape on this Mac. If macOS denied access, allow Crusal to read the folder containing the pier and reopen the app. Verification checks the local process before any router or DNS setup matters. The app keeps remote access off until it verifies the port. You can share the message without sending a login code or the Orraah registry.
+If the ship shows **Unverified**, open **Manage → Overview** and read the message above **Check again**. Check that Orraah opens Landscape on this Mac. If macOS denied access, allow Crusal to read the folder containing the pier and reopen the app. Verification checks the local process before any router or DNS setup matters. The app keeps remote access off until it verifies the port. You can share the message without sending a login code or the Orraah registry.
 
 Use **Add domain** to save one ASCII hostname per ship. For instance, `chat.example.com` and `draw.example.com` can both point to the same Mac. Use a domain you control in place of the example. Saving a name only makes a local assignment. Router automation and Namecheap updates require a separate opt-in. Public certificate validation happens on the first HTTPS connection.
 
 ## One domain for several ships
 
-You can keep existing hostnames. **Domain setup** supplies suggestions for unassigned ships. Saving a domain never opens a port. Choose a single Mac or gateway for all hosts covered by this wildcard.
+**Domain setup** gives each ship an address like `marzod.example.org`. Saving addresses keeps public access paused. Choose one Mac or gateway for all the ships served by these DNS records.
 
 1. In **Connection**, save your Direct address or WireGuard settings. Keep an existing manual port forward on **Manual**.
-2. With all routes paused, open **Domain setup**, enter the domain you control, such as `example.org`, and save it.
-3. Check that `home` and `*.ships` are unused. Create the following records **once** at the provider hosting your DNS. Use **Domain List → Manage → Advanced DNS** on Namecheap. If those names are in use, keep your existing records and use individual hostnames instead.
+2. With all routes paused, choose **Domain setup**, enter the domain you control, such as `example.org`, and click **Save domain**.
+3. Check the existing records at your DNS provider. On Namecheap, open **Domain List → Manage → Advanced DNS**. If `home` and `*` are free, create these two records once. Substitute your domain for `example.org`.
 
 | Host | Record type | Value |
 | --- | --- | --- |
 | `home` | A + Dynamic DNS for a changing home IP, or A for a fixed IP | Public IPv4 of your home router or gateway |
-| `*.ships` | CNAME | `home.example.org` with your own domain |
+| `*` | CNAME | `home.example.org` |
 
-The wildcard resolves otherwise unused names under `ships.example.org`. It does not assign any ships or request a wildcard certificate. Crusal accepts only explicitly enabled hostnames and requests individual HTTPS certificates. See [Namecheap’s wildcard guide](https://www.namecheap.com/support/knowledgebase/article.aspx/597/2237/how-can-i-set-up-a-catchall-wildcard-subdomain/).
+**The wildcard sends otherwise unused subdomains to the same address**, including names unrelated to your ships. The root domain and existing explicit records keep their own settings. If you already use a wildcard or want to limit this to specific ships, leave the wildcard alone and use a CNAME per ship, such as `marzod` pointing to `home.example.org`. If `home` serves another purpose, use individual A records and leave Crusal’s Dynamic DNS disconnected. See [Namecheap’s wildcard guide](https://www.namecheap.com/support/knowledgebase/article.aspx/597/2237/how-can-i-set-up-a-catchall-wildcard-subdomain/).
 
-4. Select a ship and click **Add domain**. Review the suggested `ship.ships.example.org`, edit it if desired and save. A custom name outside the wildcard needs its own DNS record.
-5. Use **Test connection → Run checks** to compare DNS with the expected IP. Enable access only after you review the ship, hostname and connection.
+4. Review **Ship addresses**. Check that suggested names are free at your DNS provider. Choose **Assign** to save all suggested names, or use **Add domain** to save just one. Crusal skips existing assignments and names already assigned to another ship in Crusal. You can repeat this when you add ships.
+5. In **Test connection**, select the ship and click **Run checks**. If you use individual DNS records, check the ship’s address even if the wildcard lookup fails. Enable each route separately after you verify the destination. Crusal only serves enabled hostnames and requests an individual HTTPS certificate for each.
+
+**Upgrading from an older build.** Existing `ship.ships.example.org` addresses continue to work with the old `*.ships` record. To shorten one, configure the new DNS record first, then choose **Domains → Edit → Use ship.example.org** and save. Test the shorter name and enable it. Keep the old record until all routes that rely on it have moved.
 
 ### Namecheap Dynamic DNS
 
@@ -36,7 +38,7 @@ This is optional for Direct mode. Enable [Dynamic DNS](https://www.namecheap.com
 
 Crusal saves this credential locally in the login Keychain. “Password saved” confirms storage. Namecheap validates it on an actual update. The domain-level password can authorize changes to other dynamic records, so keep it private. Crusal uses the [HTTPS update endpoint](https://www.namecheap.com/support/knowledgebase/article.aspx/29/11/how-to-dynamically-update-the-hosts-ip-with-an-https-request/) only for `home`. It cannot create the initial records or edit website and mail records through a zone-wide API.
 
-While at least one enabled Direct hostname ends in `.ships.example.org`, Crusal checks [ipify](https://www.ipify.org/) at startup of the route and approximately every five minutes. It checks the saved local IP and gateway, reads DNS and requests an update if the single IPv4 differs. It skips ambiguous or missing answers. Verify that you are on the intended network before enabling access. VPNs, split DNS and carrier-grade NAT can produce misleading results. A local router address alone does not uniquely identify your network.
+An enabled Direct route using the ship’s own name (for example, `marzod.example.org` for `~marzod`) or a legacy `.ships.example.org` address activates updates. A custom alias like `chat.example.org` alone does not. Crusal checks [ipify](https://www.ipify.org/) at startup of the route and approximately every five minutes. It checks the saved local IP and gateway, reads DNS and requests an update if the single IPv4 differs. It skips ambiguous or missing answers. Verify that you are on the intended network before enabling access. VPNs, split DNS and carrier-grade NAT can produce misleading results. A local router address alone does not uniquely identify your network.
 
 Pause all routes and select **Disconnect Namecheap** to stop updates and remove the saved password. DNS records remain in place. Remove unused public records at your provider, especially if your IP may be reassigned. A hostname that points directly to an old address will need a separate update.
 
@@ -56,7 +58,7 @@ Crusal requests a 30-minute lease, renews it around halfway through and shares i
 
 ### Check the connection
 
-Choose the ship, then **Test connection → Run checks**. Direct mode contacts ipify to determine the public IPv4. Gateway mode uses the configured endpoint. The Mac’s DNS resolver checks the ship, the shared home name and a random wildcard name when configured. A DNS match cannot establish inbound access. Check stale AAAA records if IPv6 is reported.
+Open **Test connection**, select the ship and click **Run checks**. Direct mode contacts ipify to determine the public IPv4. Gateway mode uses the configured endpoint. The Mac’s DNS resolver checks the ship, the shared home name and a random wildcard name when configured. A DNS match cannot establish inbound access. Check stale AAAA records if IPv6 is reported.
 
 With the route enabled, select **Create phone test**. Disable Wi-Fi on your phone and open the QR code in your browser. The link works once for three minutes. This HTTPS request ends at Crusal before the ship, requires no login and uses no third-party testing service. The Mac confirms receipt. Only the person holding the phone can confirm cellular was used. If a preview consumes the link, generate a fresh one. Finally, visit the normal domain and verify the ship and certificate separately.
 
@@ -112,9 +114,21 @@ backend crusal_mac
 
 5. Point each domain’s A record to the public gateway. Enable the route and test over cellular. Check the **Last handshake** value. The gateway must pass the TLS handshake unchanged for certificate validation. Use a trusted gateway operator, since the public endpoint can redirect requests.
 
+## Statistics and Advanced
+
+**Statistics** uses the pier sizes Orraah reports. Crusal samples macOS CPU and packet counters for verified ship processes about once a minute. CPU includes workers. Packets are cumulative received and sent counts for the process. Counters can reset on restart or socket changes. Missing readings stay blank. The ranges limit how much recorded history is displayed. The app keeps up to 30 days in `statistics.json` under its Application Support folder. Quit Crusal and delete that file to clear local history.
+
+**Ships → Manage → Advanced** uses verified local ports to request the selected ship’s identity, sponsor, life and rift, and verbose `+vats` output. Select a desk’s **+vats** button to refresh that desk alone. The displayed replay event and detected loom may come from the latest boot lines in Orraah’s local log. The replay event can be behind the current ship. Missing fields mean the local source did not supply them. Desk reports stay in memory. Review the output before sharing it.
+
+## Updates
+
+Crusal checks the public GitHub Releases API after launch and every six hours. A sidebar notice appears when a newer stable version is available. You can also choose **Crusal → Check for Updates** or use **Settings**. GitHub receives standard network request information, including the current version, without any ship data.
+
+The app asks before downloading and checks the disk image against the asset digest supplied by GitHub. When installed as `Crusal.app` in Applications, it validates the new bundle and asks before swapping it in and restarting. The restart pauses access. Copies elsewhere offer the disk image for manual installation. The release and digest come from the same provider. Ad hoc signing does not authenticate the publisher.
+
 ## Local data and scope
 
 - Orraah’s registry and per-pier port files are read only. Crusal never uses access codes or sends the full registry to the interface.
-- Settings, a per-installation WireGuard key and TLS cache live in `~/Library/Application Support/Crusal`. Protect this directory and its backups. The private key uses file permissions 0600. The WireGuard private key and TLS material remain in local files. Keychain storage in this beta covers the Namecheap credential.
+- Settings, a per-installation WireGuard key and TLS cache live in `~/Library/Application Support/Crusal`. Protect this directory and its backups. The private key uses file permissions 0600. The WireGuard private key and TLS material remain in local files. Keychain storage covers the Namecheap credential.
 - Keep the Mac awake and Orraah running. Settings persist across launches. Enabled routes and appearance preferences are session-only. There is no login item or automatic gateway deployment.
-- This local build uses ad hoc signing. Before general distribution, test off-network DNS, ACME issuance and renewal, authenticated Urbit event streams and reconnects, review the security model, and sign and notarize a release. The app has no built-in update service. Download new builds from GitHub Releases.
+- This build uses ad hoc signing. Before general distribution, test off-network DNS, ACME issuance and renewal, authenticated Urbit event streams and reconnects, review the security model, and sign and notarize a release.

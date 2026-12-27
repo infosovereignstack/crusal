@@ -6,10 +6,11 @@ export CLANG_MODULE_CACHE_PATH="$PWD/build/swift-cache"
 out=build/Crusal.app/Contents
 mkdir -p "$out/MacOS" "$out/Resources/ui"
 MACOSX_DEPLOYMENT_TARGET=13.0 GOARCH=arm64 go build -buildvcs=false -trimpath -o "$out/MacOS/crusal-agent" .
-swiftc -target arm64-apple-macosx13.0 -parse-as-library -O cmd/Crusal.swift -o "$out/MacOS/Crusal"
+swiftc -target arm64-apple-macosx13.0 -parse-as-library -O cmd/Crusal.swift cmd/Updates.swift -o "$out/MacOS/Crusal"
 swift cmd/icon.swift
 cp cmd/Info.plist "$out/"
-cp ui/*.{html,js,css,svg,ttf,jpg,txt} "$out/Resources/ui/"
+rm -f "$out/Resources/ui/wall.jpg"
+cp ui/*.{html,js,css,svg,ttf,txt} "$out/Resources/ui/"
 {
   echo "Go standard library"
   goroot=$(go env GOROOT)

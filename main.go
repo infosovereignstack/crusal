@@ -29,11 +29,15 @@ type config struct {
 	Network network
 }
 type command struct {
-	Action, Name, Domain, Secret string
-	Network                      network
-	Consent                      bool
+	Action, Name, Domain, Secret, Desk string
+	Assignments                        map[string]string
+	Network                            network
+	Consent                            bool
 }
 type app struct {
+	history                 history
+	span                    int64
+	inspecting              bool
 	mapping                 *lease
 	routerStatus, dnsStatus string
 	checks                  diagnostics
@@ -137,6 +141,22 @@ func (a *app) save(c config) error {
 }
 func (a *app) apply(c command) error {
 	switch c.Action {
+	case "statistics":
+		switch c.Domain {
+		case "1h":
+			a.span = 3600
+		case "1d":
+			a.span = 86400
+		case "7d":
+			a.span = 7 * 86400
+		case "30d":
+			a.span = 30 * 86400
+		default:
+			a.span = 0
+		}
+		return nil
+	case "assign":
+		return a.assign(c)
 	case "zone", "connectDNS", "disconnectDNS":
 		return a.configureDNS(c)
 	case "diagnose":
@@ -265,7 +285,9 @@ func (a *app) respond(c command, err error) {
 		"Gateway": gateway, "Checks": a.checks, "Probe": a.probe,
 		"RouterStatus": a.routerStatus, "DNSStatus": a.dnsStatus,
 		"Ships": a.ships, "Config": a.config, "IPs": addresses(),
-		"Enabled": a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel),
+		"Suggestions": a.suggestions(),
+		"Trends":      a.history.view(a.span, time.Now().Unix()),
+		"Enabled":     a.enabled, "Expiry": a.expiry, "Handshake": lastHandshake(a.tunnel),
 		"PublicKey": base64.StdEncoding.EncodeToString(a.key.PublicKey().Bytes()),
 		"Error":     msg, "Action": c.Action,
 	})
@@ -283,6 +305,19 @@ func main() {
 		return
 	}
 	defer a.disable("")
+	a.history = loadHistory(a.dir)
+	snapshots := make(chan map[string]sample, 1)
+	reports := make(chan report, 1)
+	var nextSample time.Time
+	sampling := false
+	collect := func() {
+		if sampling || time.Now().Before(nextSample) || len(a.ships) == 0 {
+			return
+		}
+		sampling = true
+		nextSample = time.Now().Add(time.Minute)
+		go func(ships []ship) { snapshots <- sampleShips(ships) }(a.ships)
+	}
 	requests := make(chan command)
 	go func() {
 		defer close(requests)
@@ -302,9 +337,26 @@ func main() {
 			if !ok {
 				return
 			}
+			if c.Action == "inspect" {
+				if !a.inspecting {
+					a.inspecting = true
+					go func() { reports <- inspect(a.registry, c.Name, c.Desk) }()
+				} else {
+					json.NewEncoder(os.Stdout).Encode(report{Action: "inspected", Name: c.Name, Problem: "A ship check is already running. Try again shortly."})
+				}
+				continue
+			}
 			err := a.apply(c)
+			collect()
 			c.Secret = ""
 			a.respond(c, err)
+		case result := <-reports:
+			a.inspecting = false
+			json.NewEncoder(os.Stdout).Encode(result)
+		case rows := <-snapshots:
+			sampling = false
+			a.history.record(rows, time.Now().Unix())
+			a.history.save(a.dir)
 		case outcome := <-a.dnsDone:
 			if outcome.id == a.dnsID && a.cancelDNS != nil {
 				a.cancelDNS()
@@ -313,6 +365,10 @@ func main() {
 				a.nextDNS = time.Now().Add(5 * time.Minute)
 			}
 		case <-tick.C:
+			if len(a.enabled) == 0 && !time.Now().Before(nextSample) {
+				a.refresh()
+			}
+			collect()
 			if len(a.enabled) > 0 {
 				a.refresh()
 				if l := a.mapping; l != nil && !time.Now().Before(l.renewAt) {

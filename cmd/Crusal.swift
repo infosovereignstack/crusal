@@ -11,6 +11,7 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
   var pending = Data()
   var allowed = Set<Int>()
   var online = Set<String>()
+  var updating = false
   var entry: URL!
 
   static func main() {
@@ -32,6 +33,7 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     submenu(
       "Crusal",
       [
+        ("Check for Updates…", "checkForUpdates:", ""),
         ("Show Crusal", "reopen:", "1"), ("Hide Crusal", "hide:", "h"),
         ("Quit Crusal", "terminate:", "q"),
       ])
@@ -63,7 +65,20 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
       window.standardWindowButton(b)?.isHidden = true
     }
     window.isReleasedWhenClosed = false
-    window.contentView = view
+    // Let AppKit composite the live desktop (including windows behind us).
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+    glass.material = .sidebar
+    glass.blendingMode = .behindWindow
+    glass.state = .active
+    glass.appearance = NSAppearance(named: .aqua)
+    window.contentView = glass
+    view.setValue(false, forKey: "drawsBackground")
+    view.underPageBackgroundColor = .clear
+    view.frame = glass.bounds
+    view.autoresizingMask = [.width, .height]
+    glass.addSubview(view)
     window.center()
     let base = Bundle.main.resourceURL!.appendingPathComponent("ui")
     entry = base.appendingPathComponent("index.html")
@@ -98,6 +113,7 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     #if QA
       runPreview()
     #else
+      scheduleUpdates()
       reopen(nil)
     #endif
   }
@@ -120,6 +136,10 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             colorSpace: CGColorSpaceCreateDeviceRGB()) {
           value["QR"] = "data:image/png;base64," + bytes.base64EncodedString()
         }
+      }
+      if value["Action"] as? String == "inspected" {
+        view.callAsyncJavaScript("window.receive(result)", arguments: ["result": value], in: nil, in: .page, completionHandler: nil)
+        continue
       }
       allowed = Set(
         (value["Ships"] as? [[String: Any]] ?? []).compactMap { $0["Port"] as? Int }.filter {
@@ -185,6 +205,7 @@ final class Crusal: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     case "copy":
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(arg, forType: .string)
+    case "updates": checkForUpdates(nil)
     case "feedback":
       NSWorkspace.shared.open(URL(string: "https://github.com/infosovereignstack/crusal/issues/new?template=beta.yml")!)
     case "terms": NSWorkspace.shared.open(URL(string: "https://letsencrypt.org/repository/")!)

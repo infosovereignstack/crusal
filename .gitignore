@@ -10,3 +10,5 @@ __pycache__/
 .env*
 config.json
 orraah_ships.json
+*.dmg
+statistics.json
